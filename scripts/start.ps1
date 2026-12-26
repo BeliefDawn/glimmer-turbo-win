@@ -200,6 +200,7 @@ $env:GLIMMER_W8A8_PAIR_DEQUANT = if ($env:GLIMMER_W8A8_PAIR_DEQUANT) { $env:GLIM
 $env:GLIMMER_W8A8_FUSE_DOWN = if ($env:GLIMMER_W8A8_FUSE_DOWN) { $env:GLIMMER_W8A8_FUSE_DOWN } else { '1' }
 $env:GLIMMER_PREFILL_PARTS_MB = if ($env:GLIMMER_PREFILL_PARTS_MB) { $env:GLIMMER_PREFILL_PARTS_MB } else { '96' }
 $defaultHidraft = if ($hasDraft) { [string]$preset.HidraftMb } else { '0' }
+if ($Np -eq 1) { $env:GLIMMER_SPEC_ADAPT_K = '0' }
 $env:GLIMMER_HIDRAFT = if ($env:GLIMMER_HIDRAFT) { $env:GLIMMER_HIDRAFT } else { if ($hasDraft) { '1' } else { '0' } }
 $env:GLIMMER_HIDRAFT_HOST_MB = if ($env:GLIMMER_HIDRAFT_HOST_MB) { $env:GLIMMER_HIDRAFT_HOST_MB } else { $defaultHidraft }
 $env:GLIMMER_PINNED_CACHE_MB = if ($env:GLIMMER_PINNED_CACHE_MB) { $env:GLIMMER_PINNED_CACHE_MB } else { [string]$preset.PinnedCacheMb }

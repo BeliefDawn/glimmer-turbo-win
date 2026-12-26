@@ -13,7 +13,7 @@ class ElasticTests(unittest.TestCase):
         hashes = re.findall(r"'(elastic-.*?\.patch)' = '([A-F0-9]{64})'", script)
         files = sorted((ROOT / "patches/elastic").glob("*.patch"))
         self.assertEqual([name for name, _ in hashes], [p.name for p in files])
-        self.assertEqual(len(files), 4)
+        self.assertEqual(len(files), 6)
         for path, (_, digest) in zip(files, hashes):
             data = path.read_bytes()
             self.assertEqual(hashlib.sha256(data).hexdigest().upper(), digest)

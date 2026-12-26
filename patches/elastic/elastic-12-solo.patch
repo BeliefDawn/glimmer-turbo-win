@@ -1,0 +1,86 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index d15d579..c8fc822 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -2222,6 +2222,9 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+ 
+     void draft_tree(common_speculative_draft_params & dp, const float * lattice, int32_t n_rows, llama_seq_id seq_id) {
+         auto opt = tree_opt;
++        if (dp.solo_short_tree && opt.n_nodes == 32) {
++            opt.n_nodes = 16;
++        }
+         opt.depth_max = dp.n_max;
+         opt.draw      = dp.result_q != nullptr; // greedy targets are only matched
+         opt.temp      = opt.draw ? dp.temp : 1.0f;
+diff --git a/common/speculative.h b/common/speculative.h
+index 9721001..91485ad 100644
+--- a/common/speculative.h
++++ b/common/speculative.h
+@@ -166,6 +166,7 @@ struct common_speculative_draft_params {
+     bool suffix_only = false;
+     // false: never run the model draft for this sequence
+     bool allow_model = true;
++    bool solo_short_tree = false;
+ };
+ 
+ common_speculative_draft_params & common_speculative_get_draft_params(common_speculative * spec, llama_seq_id seq_id);
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 3d65eb2..ae84768 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -440,6 +440,7 @@ struct server_slot {
+             }
+         }
+     } spec_adapt;
++    bool solo_adapt = false;
+     bool spec_dft_prompt_skipped = false; // a prompt batch was skipped, no draft until the next prompt
+     std::mt19937 spec_synth_rng;
+ 
+@@ -2729,6 +2730,9 @@ private:
+         slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
+ 
+         slot.spec_adapt = {};
++        const char * solo = getenv("GLIMMER_SPEC_SOLO_ADAPT");
++        slot.solo_adapt = params_base.n_parallel == 1 && solo && strcmp(solo, "1") == 0 &&
++            common_draft_tree_n() == 32 && slot.ctx_dft && spec_suffix_v5_enabled();
+         slot.task = std::make_unique<const server_task>(std::move(task));
+ 
+         if (slot.task->type == SERVER_TASK_TYPE_TTS) {
+@@ -4696,6 +4700,12 @@ private:
+             // seq_keep_batch() commits by cell and returns false unless both caches have n_stream == 1,
+             // which is kv_unified, or a single sequence (llama-kv-cache.cpp:86,619); a single active
+             // slot in this batch is what makes the tree ubatch single-sequence
++            // Preserve W16 verification alignment. Short mode caps suffix
++            // length at 15 and verifies a 16-node tree instead of 32.
++            const bool solo = slot.solo_adapt && generating.size() == 1 && n_draft_max >= 15;
++            if (solo && slot.spec_adapt.small) {
++                n_draft_max = 15;
++            }
+             const int32_t n_tree = common_draft_tree_n();
+             // use_tree is exclusive to B == 1: never lift it to B >= 2, because the KV
+             // tree mask is single-stream. By default (GLIMMER_TREE_AUTO_SOLO unset/!=0)
+@@ -4732,10 +4742,11 @@ private:
+                 /* .entropy  = */ n_ent ? std::accumulate(ent.end() - n_ent, ent.end(), 0.0f)/n_ent : 0.3f,
+                 /* .suffix_only = */ draft_budget.suffix_only && spec_suffix_v5_enabled(),
+                 /* .allow_model = */ !draft_budget.plain,
++                /* .solo_short_tree = */ solo && slot.spec_adapt.small && use_tree,
+             };
+ 
+             slot.spec_draft_this_round = true;
+-            slot.spec_adapt.track = adapt;
++            slot.spec_adapt.track = adapt || (solo && use_tree);
+             drafting.push_back(&slot);
+         });
+ 
+@@ -6221,7 +6232,11 @@ private:
+ 
+                 // before a checkpoint restore can return early; a replay repeats a round already counted
+                 if (slot.spec_adapt.track && slot.spec_draft_this_round && !slot.spec_is_replay) {
++                    const bool was_small = slot.spec_adapt.small;
+                     slot.spec_adapt.observe((int) accepted.size() - 1);
++                    if (slot.solo_adapt && was_small != slot.spec_adapt.small) {
++                        SLT_INF(slot, "solo-adapt: next tree budget %d\n", slot.spec_adapt.small ? 16 : 32);
++                    }
+                 }
+ 
+                 const uint32_t n_rollback = slot.spec_draft.size() + 1 - accepted.size();

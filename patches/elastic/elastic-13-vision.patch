@@ -1,0 +1,213 @@
+diff --git a/tools/mtmd/mtmd.cpp b/tools/mtmd/mtmd.cpp
+index 8fe95f4..bc84bad 100644
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -18,6 +18,10 @@
+ #   define NOMINMAX
+ #endif
+ #include <windows.h>
++#include <bcrypt.h>
++#include <filesystem>
++#include <fstream>
++#pragma comment(lib, "bcrypt.lib")
+ #endif
+ 
+ #include <algorithm>
+@@ -551,6 +555,7 @@ struct mtmd_input_chunks {
+ };
+ 
+ struct mtmd_batch {
++    std::string vision_key;
+     mtmd_context * ctx;
+     std::vector<const mtmd_input_chunk *> entries;
+     std::vector<float> output_embd; // aggregated output embedding for the whole batch
+@@ -818,6 +823,9 @@ static llama_model * mtmd_voxcpm2_res_load(const char * fname, ggml_backend_dev_
+ }
+ 
+ struct mtmd_context {
++    std::string vision_root;
++    std::string vision_projector;
++    std::string vision_digest;
+     // must outlive the subcontexts below
+     mtmd_models models;
+     std::unique_ptr<mtmd_backends> backends; // shared by the subcontexts
+@@ -915,6 +923,12 @@ struct mtmd_context {
+         text_model      (text_model),
+         batch_max_tokens(ctx_params.batch_max_tokens)
+     {
++        if (const char * dir = getenv("GLIMMER_VISION_CACHE")) {
++            if (*dir && mmproj_fname && !no_alloc) {
++                vision_root = dir;
++                vision_projector = mmproj_fname;
++            }
++        }
+         if (ctx_params.image_marker != nullptr) {
+             throw std::runtime_error("custom image_marker is not supported anymore, use media_marker instead");
+         }
+@@ -5056,6 +5070,129 @@ static int32_t mtmd_batch_encode_impl(mtmd_batch * batch) {
+     return res;
+ }
+ 
++#ifdef _WIN32
++namespace {
++namespace vfs = std::filesystem;
++struct vision_hash {
++    BCRYPT_HASH_HANDLE h = nullptr;
++    vision_hash() {
++        if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &h, nullptr, 0, nullptr, 0, 0) < 0)
++            throw std::runtime_error("vision hash init");
++    }
++    ~vision_hash() { BCryptDestroyHash(h); }
++    void add(const void * p, size_t n) {
++        if (n > ULONG_MAX || BCryptHashData(h, (PUCHAR) p, (ULONG) n, 0) < 0)
++            throw std::runtime_error("vision hash update");
++    }
++    template<class T> void scalar(T x) { add(&x, sizeof(x)); }
++    std::string finish() {
++        unsigned char bytes[32];
++        if (BCryptFinishHash(h, bytes, sizeof(bytes), 0) < 0) throw std::runtime_error("vision hash finish");
++        std::string s;
++        for (auto b : bytes) {
++            s += "0123456789abcdef"[b >> 4];
++            s += "0123456789abcdef"[b & 15];
++        }
++        return s;
++    }
++};
++
++static std::string vision_payload(const std::string & key, const std::vector<float> & data) {
++    vision_hash hash;
++    hash.add(key.data(), key.size());
++    hash.add(data.data(), data.size()*sizeof(float));
++    return hash.finish();
++}
++}
++#endif
++
++bool mtmd_batch_restore_vision(mtmd_batch * batch) {
++#ifdef _WIN32
++    auto & ctx = *batch->ctx;
++    batch->vision_key.clear();
++    if (ctx.vision_root.empty() || batch->entries.empty() || !ctx.ctx_v ||
++        ctx.proj_type_v() != PROJECTOR_TYPE_MUSE_GLIMMER_1_5) return false;
++    try {
++        std::lock_guard<std::mutex> lock(ctx.compute_mutex);
++        if (ctx.vision_digest.empty()) {
++            std::ifstream in(vfs::u8path(ctx.vision_projector), std::ios::binary);
++            if (!in) return false;
++            vision_hash projector;
++            std::vector<char> buf(1024*1024);
++            while (in.read(buf.data(), buf.size()) || in.gcount()) projector.add(buf.data(), in.gcount());
++            if (!in.eof() || in.bad()) return false;
++            ctx.vision_digest = projector.finish();
++        }
++        vision_hash hash;
++        hash.scalar(uint32_t(1)); // cache schema
++        hash.add(ctx.vision_digest.data(), ctx.vision_digest.size());
++        hash.scalar(ctx.n_embd_out());
++        hash.scalar(batch->entries.size());
++        for (auto * chunk : batch->entries) {
++            if (!chunk->tokens_image || chunk->is_placeholder()) return false;
++            const auto & im = *chunk->tokens_image;
++            if (im.batch_f32.is_video || im.batch_f32.is_audio || im.batch_f32.entries.empty()) return false;
++            hash.scalar(im.nx); hash.scalar(im.ny); hash.scalar(im.pos);
++            hash.scalar(im.n_temporal_merge); hash.scalar(im.batch_f32.entries.size());
++            for (const auto & tile : im.batch_f32.entries) {
++                const auto & pixels = tile.get_ro_buf();
++                hash.scalar(tile.nx()); hash.scalar(tile.ny());
++                hash.scalar(tile.suffix_type); hash.scalar(pixels.size());
++                hash.add(pixels.data(), pixels.size()*sizeof(float));
++            }
++        }
++        const size_t count = size_t(batch->n_tokens()) * ctx.n_embd_out();
++        if (!count || count > (256u << 20)/sizeof(float)) return false;
++        batch->vision_key = hash.finish();
++        const auto file = vfs::u8path(ctx.vision_root) / (batch->vision_key + ".vemb");
++        std::ifstream in(file, std::ios::binary | std::ios::ate);
++        if (!in || in.tellg() != std::streamoff(64 + count*sizeof(float))) return false;
++        in.seekg(0);
++        std::string check(64, 0);
++        std::vector<float> data(count);
++        if (!in.read(check.data(), 64) || !in.read((char *) data.data(), count*sizeof(float)) ||
++            check != vision_payload(batch->vision_key, data)) return false;
++        batch->output_embd.swap(data);
++        LOG_INF("vision-cache: hit tokens=%d\n", batch->n_tokens());
++        return true;
++    } catch (...) { batch->vision_key.clear(); }
++#else
++    (void) batch;
++#endif
++    return false;
++}
++
++void mtmd_batch_save_vision(mtmd_batch * batch) {
++#ifdef _WIN32
++    if (batch->vision_key.empty()) return;
++    try {
++        static std::mutex writer;
++        std::lock_guard<std::mutex> lock(writer);
++        const auto & data = batch->output_embd;
++        if (data.size() != size_t(batch->n_tokens()) * batch->ctx->n_embd_out()) return;
++        const auto dir = vfs::u8path(batch->ctx->vision_root);
++        vfs::create_directories(dir);
++        const auto file = dir / (batch->vision_key + ".vemb");
++        if (vfs::exists(file)) return;
++        const size_t bytes = data.size()*sizeof(float);
++        uint64_t used = bytes + 64;
++        for (const auto & entry : vfs::directory_iterator(dir)) {
++            if (entry.is_regular_file()) used += entry.file_size();
++        }
++        if (used > (8ull << 30) || vfs::space(dir).available < bytes + (1ull << 30)) return;
++        const auto check = vision_payload(batch->vision_key, data);
++        const auto tmp = dir / ("tmp-" + std::to_string(GetCurrentProcessId()) + ".part");
++        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
++        out.write(check.data(), check.size());
++        out.write((const char *) data.data(), bytes);
++        out.close();
++        if (out && MoveFileW(tmp.c_str(), file.c_str())) LOG_INF("vision-cache: stored bytes=%zu\n", bytes);
++    } catch (...) { LOG_WRN("vision-cache: write skipped\n"); }
++#else
++    (void) batch;
++#endif
++}
++
+ int32_t mtmd_batch_encode(mtmd_batch * batch) {
+     std::lock_guard<std::mutex> lock(batch->ctx->compute_mutex);
+     try {
+diff --git a/tools/mtmd/mtmd.h b/tools/mtmd/mtmd.h
+index 7f74fc9..45bd3e1 100644
+--- a/tools/mtmd/mtmd.h
++++ b/tools/mtmd/mtmd.h
+@@ -387,6 +387,8 @@ MTMD_API int32_t mtmd_batch_add_chunk(mtmd_batch * batch, const mtmd_input_chunk
+ // returns 0 on success
+ // returns 1 on generic error
+ MTMD_API int32_t mtmd_batch_encode(mtmd_batch * batch);
++MTMD_API bool mtmd_batch_restore_vision(mtmd_batch * batch);
++MTMD_API void mtmd_batch_save_vision(mtmd_batch * batch);
+ MTMD_API float * mtmd_batch_get_output_embd(mtmd_batch * batch, const mtmd_input_chunk * chunk);
+ 
+ 
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index ae84768..c3eb422 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1191,6 +1191,9 @@ static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch,
+ 
+     // TODO @ngxson : move this log line to debug when it become more stable
+     SLT_TRC(slot, "encoding mtmd batch from idx = %zu, n_chunks = %d\n", idx, n_added);
++    if (mtmd_batch_restore_vision(mbatch.get())) {
++        return 0;
++    }
+ 
+     // free the text contexts' compute buffers for the transient mmproj swap,
+     // they are reallocated from the retained layout on the next decode
+@@ -1205,6 +1208,9 @@ static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch,
+     if (!guard.enter(slot)) return -1;
+     res = mtmd_batch_encode(mbatch.get());
+     guard.restore();
++    if (res == 0) {
++        mtmd_batch_save_vision(mbatch.get());
++    }
+     if (res != 0) {
+         SLT_ERR(slot, "failed to encode mtmd batch for chunk idx = %zu, res = %d\n", idx, res);
+         return -1;

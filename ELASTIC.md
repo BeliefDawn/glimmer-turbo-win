@@ -58,7 +58,11 @@ Auto keeps the draft only above or at both thresholds. `on` bypasses the media f
 
 ## Memory and safety
 
-The Windows build applies ten upstream v0.7.4 patches first, then the four files in `patches/elastic/` in order. Elastic 08 provides fixed-address CUDA VMM buffers. Elastic 09 connects the model and KV lifecycle. Elastic 10 adds server controls while preserving the upstream GPU-only projector guard. Elastic 11 splits admission thresholds and adds diagnostics. The Linux build does not apply these four patches.
+The Windows build applies twelve upstream v0.7.5 patches first, then six files in `patches/elastic/` in order. Elastic 08 provides fixed-address CUDA VMM buffers. Elastic 09 connects the model and KV lifecycle. Elastic 10 adds server controls while preserving the upstream GPU-only projector guard. Elastic 11 splits admission thresholds and adds diagnostics. The Linux build skips these patches.
+
+Elastic 12: `GLIMMER_SPEC_SOLO_ADAPT=1` opts into single-slot DFlash tree adaptation with `SPEC_TREE_N=32` and suffix V5. Over 16 eligible verification rounds, at most 20 accepted draft tokens selects 16 nodes and a suffix cap of 15. At least 26 restores the original budget. Replay rounds are excluded. The upstream multi-slot control is independent. Compare performance on your workload before enabling.
+
+Elastic 13: set `GLIMMER_VISION_CACHE` to a private writable directory to reuse Muse 1.5 FP32 vision outputs on Windows. The key includes the projector digest and ordered preprocessed image batch. Different batching can miss. Hits skip vision encoding but still require target prefill. The per-directory soft cap is 8 GiB; existing files are never evicted. Store only on a trusted local volume: embeddings are sensitive and unencrypted. Leave unset to disable.
 
 * Only uniform, non-transposed, single-device global Q8_0 K/V tensors are eligible. SWA and draft KV stay static. Look for `elastic KV: active`, `mapped=` and `partial trim`. Unsupported layouts can fall back to full allocation. Initialization can fail if a supported GPU cannot reserve or map memory.
 * Growth uses 32768-row steps with a 256 MiB free-memory check. At a request boundary, the server protects the highest live physical row, pending prompt and 8192 rows of headroom. It returns whole mappings only if at least 65536 rows can be reclaimed. Clearing the entire slot returns to the floor. Restores grow in steps. GPU synchronization can introduce pauses.
@@ -67,6 +71,12 @@ The Windows build applies ten upstream v0.7.4 patches first, then the four files
 * GPU growth can fail under contention. A failed decode may clear the slot. If the draft cannot be restored the process aborts to avoid decoding from a partially restored model. There is no automatic restart in this patch. Do not rely on this branch for unattended service.
 
 ## Measurement notes
+
+### v0.7.5 experiments
+
+The Windows 512K preset keeps the 4096-token image cap and defaults to HiDraft with a 2048 MiB host budget when drafting. With prompt KV cleared between requests, a synthetic 1024-square image produced 1369 visual tokens. The FP32 payload was 36,448,256 bytes. In a fresh process the original image hit the disk cache, changing one shape's color caused a miss, and both images hit on repeat. The changed image took 2.922 s on miss and 1.406 s on hit in the same process. This measures one synthetic case, not OCR quality. Single-slot adaptation changed the tree budget but showed no material gain in one 768-token run each of prose, identifiers and Python generation.
+
+Separate dual-GPU smoke test (not the stock `1m` preset): RTX 4070 Ti SUPER followed by RTX 3080 20 GiB, layer split 35:65, 1,048,576 context, one slot, full static Q8 global and SWA KV, batch/ubatch/prefill 512, DFlash on the second GPU, projector on the first GPU, 4096 image cap, HiDraft on, W8A8, adaptive drafting, vision cache and both swap modes off. A 2048-square image left 3287/3295 MiB free at sampled minima. The text probe processed 16,416 new tokens and generated 512 (8.641 s to first output, 11.641 s total). This was not a near-full-window run or a guarantee of peak memory headroom.
 
 ### v0.7.4-based Windows build
 
