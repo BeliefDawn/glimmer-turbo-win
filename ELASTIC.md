@@ -1,6 +1,6 @@
 # Elastic VRAM alpha
 
-This fork targets Muse Glimmer 1.5 30B INT4 with DFlash-2 on one CUDA GPU and one slot. It was tested on Windows with an RTX 3080 20 GiB (SM 86), CUDA 13.1 and VS 2022 Build Tools. Use a dedicated test instance. [中文](README.zh-CN.md)
+This fork targets Muse Glimmer 1.5 30B INT4 with DFlash-2 on one CUDA GPU and one slot. The Elastic experiments were tested on Windows with an RTX 3080 20 GiB (SM 86), CUDA 13.1 and VS 2022 Build Tools. 512K is a validated configuration on that 20 GiB card, not a universal context limit; larger GPUs may use the upstream 1M/2M presets, subject to independent validation of VRAM, accuracy and performance. Use a dedicated test instance. [中文](README.zh-CN.md)
 
 ## Build and run
 
@@ -62,7 +62,7 @@ The Windows build applies ten upstream v0.7.4 patches first, then the four files
 
 * Only uniform, non-transposed, single-device global Q8_0 K/V tensors are eligible. SWA and draft KV stay static. Look for `elastic KV: active`, `mapped=` and `partial trim`. Unsupported layouts can fall back to full allocation. Initialization can fail if a supported GPU cannot reserve or map memory.
 * Growth uses 32768-row steps with a 256 MiB free-memory check. At a request boundary, the server protects the highest live physical row, pending prompt and 8192 rows of headroom. It returns whole mappings only if at least 65536 rows can be reclaimed. Clearing the entire slot returns to the floor. Restores grow in steps. GPU synchronization can introduce pauses.
-* At 512K, logical global KV is 3536 MiB. Padding and alignment reserve 3588 MiB of virtual space. Physical backing starts at 260 MiB for 32K. Capacity-based planning can still show the reserved size. Read the `mapped=` logs for physical allocations.
+* In the tested 512K configuration, logical global KV is 3536 MiB. Padding and alignment reserve 3588 MiB of virtual space. Physical backing starts at 260 MiB for 32K. Capacity-based planning can still show the reserved size. Read the `mapped=` logs for physical allocations.
 * The first eviction snapshots immutable draft weights into pageable host memory. This needs about 1680 MiB in addition to a 12 GiB available-RAM reserve. The snapshot lives until model unload. No background weight synchronization runs. Reload the model if weights change.
 * GPU growth can fail under contention. A failed decode may clear the slot. If the draft cannot be restored the process aborts to avoid decoding from a partially restored model. There is no automatic restart in this patch. Do not rely on this branch for unattended service.
 
