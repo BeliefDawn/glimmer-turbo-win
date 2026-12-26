@@ -1,5 +1,13 @@
 # glimmer-turbo-win
 
+> **Elastic VRAM alpha (fork)** · [中文](README.zh-CN.md) · [Benchmarks and limitations](ELASTIC.md)
+>
+> This branch extends [ApatheticMioz/glimmer-turbo-win v0.6.0](https://github.com/ApatheticMioz/glimmer-turbo-win/tree/v0.6.0).
+> It adds on-demand CUDA mappings for global Q8 KV, partial reclamation after prefix changes and optional DFlash eviction for vision.
+> **Build from source** with `pwsh -File scripts/build.ps1 -Arch 86` in a fresh checkout. The upstream release links, hashes, presets and benchmarks below refer to the original distribution. Those binaries do not contain these changes.
+>
+> For the tested configuration and the standalone loopback probe, follow [the Elastic setup](ELASTIC.md#build-and-run). The full logical window is not a guarantee of available physical VRAM. Test on an isolated GPU before serving real traffic.
+
 [![CI](https://github.com/ApatheticMioz/glimmer-turbo-win/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ApatheticMioz/glimmer-turbo-win/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/ApatheticMioz/glimmer-turbo-win?label=release)](https://github.com/ApatheticMioz/glimmer-turbo-win/releases/latest)
 [![Platform](https://img.shields.io/badge/Windows%2011-CUDA%2013.1%20sm__86-76B900)](scripts/build.ps1)
