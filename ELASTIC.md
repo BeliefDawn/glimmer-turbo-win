@@ -56,7 +56,7 @@ Auto keeps the draft only above or at both thresholds. `on` bypasses the media f
 
 ## Memory and safety
 
-Patch 08 provides fixed-address CUDA VMM buffers. Patch 09 connects the model and KV lifecycle. Patch 10 adds server controls. Patch 11 splits admission thresholds and adds diagnostics. All four are required in order.
+The Windows build applies ten upstream v0.7.4 patches first, then the four files in `patches/elastic/` in order. Elastic 08 provides fixed-address CUDA VMM buffers. Elastic 09 connects the model and KV lifecycle. Elastic 10 adds server controls while preserving the upstream GPU-only projector guard. Elastic 11 splits admission thresholds and adds diagnostics. The Linux build does not apply these four patches.
 
 * Only uniform, non-transposed, single-device global Q8_0 K/V tensors are eligible. SWA and draft KV stay static. Look for `elastic KV: active`, `mapped=` and `partial trim`. Unsupported layouts can fall back to full allocation. Initialization can fail if a supported GPU cannot reserve or map memory.
 * Growth uses 32768-row steps with a 256 MiB free-memory check. At a request boundary, the server protects the highest live physical row, pending prompt and 8192 rows of headroom. It returns whole mappings only if at least 65536 rows can be reclaimed. Clearing the entire slot returns to the floor. Restores grow in steps. GPU synchronization can introduce pauses.
@@ -66,7 +66,22 @@ Patch 08 provides fixed-address CUDA VMM buffers. Patch 09 connects the model an
 
 ## Measurement notes
 
-The clean SM 86 build passed 32 repository tests and a loopback smoke test (five images, 5300 input tokens, 9.33 s; follow-up text, 0.19 s). The earlier trim build reclaimed 416 MiB per transition (128K to 64K and 96K to 32K), retaining 39928 and 15928 cached tokens respectively. The final 512K regression with the split defaults was still running at initial publication. The API was tested; the embedded web UI was not verified.
+### v0.7.4-based Windows build
+
+43 repository tests and the hygiene check passed. The 512K-configured, single-slot API passed the prefix trim, disk restore, regrowth and five-image guard test at batch 256 (3400 MiB eviction threshold). This build was not rerun to a full 512K input. The embedded UI download checksum request failed during compilation; only API behavior was validated.
+
+RTX 3080 20 GiB, same INT4 model and Q8 caches as above. Set `-b`, `-ub` and `--prefill-batch-size` together. W8 column is `GLIMMER_PREFILL_W8A8_MIN_M` (384 MiB budget). Each text cell is the median of three uncached requests after warmup. Rates are prompt tokens/s; wall time includes generation. No separate first-token measurement. Free VRAM was sampled after 4269-token requests, not at peak allocation. Vision is one five-image request per configuration.
+
+| Batch | W8 | 1073 tokens/s rate | 4269 tokens/s rate | 4269 wall (s) | Free (MiB) | Vision (s) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 256 | 0 | 1595.6 | 1684.9 | 2.766 | 4152 | 9.375 |
+| 512 | 0 | 1713.7 | 1823.3 | 2.578 | 3838 | 9.156 |
+| 1024 | 0 | 1725.1 | 1861.6 | 2.547 | 3196 | 12.657 |
+| 1024 | 768 | 1600.2 | 1827.4 | 2.578 | 2942 | 12.594 |
+
+### Earlier baseline
+
+The previous v0.6.0-based Elastic build completed a 523904-token input with 144 output tokens and retrieved the early code. A near-full five-image request passed with the default 3072/1920 MiB thresholds; the lowest external free-memory sample was 567 MiB. After clearing, growing and shortening the prompt, capacity dropped from 163840 to 65536 rows with 39939 cached tokens. These measurements cover the API, not the embedded UI.
 
 Window tests use a repeated filler, an early verification code and incremental prefix reuse. Check `prompt_tokens`, cache hits and `finish_reason` separately. The synthetic test is not a quality evaluation. Media tests repeat one 1024-square RGB image five times. Timings include generation; they are not time to first token. GPU sampling can miss transient peaks.
 

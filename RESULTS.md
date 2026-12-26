@@ -7,6 +7,45 @@ undervolt curve, `+250 MHz` memory, fan curve), unless explicitly marked stock 3
 unquantized `f16/f16` KV KLD and paired single-binary GPQA-100 runs executed on a **Colab A100 40 GB
 Linux VM** and are strictly separated below.
 
+## v0.7.3 (Windows 11 RTX 3090, `262.50 W`, Meta Recommended `T=1.0, top_p=0.95, top_k=64`)
+
+**Release asset:** `glimmer-turbo-win-cu131-sm86.zip` (`glimmer-turbo-win-cu131-sm86-v0.7.3.zip`, `65,564,224 B`, SHA-256 `239d55ed2c4648f27624c3715763d8a093a730de341c348483a43389531c7101`).
+**Key changes:** Adds `patches/glimmer-v073-swa-donor-guard.patch` (`2,237 B`, SHA-256 `acc27763b9c6775a07ac51d3d347f98c65eab4b01973be639a560035b5e94a67`, adapted from PR #10 by `@liljom`) guarding `start_waiting_slots()` with `has_prefix_cells()` for both target and draft SWA windows; rebuilt `llama-server-impl.dll` (`7,809,536 B`, SHA-256 `bb15a6f309e051d4722bd32aa1167eeef00196a7c174d8f619198e4003b9d3a2`). All other 10 DLLs/EXEs remain byte-identical to `v0.7.2` (`0` AVX-512 `zmm`).
+
+## v0.7.2 (Windows 11 RTX 3090, `262.50 W`, Meta Recommended `T=1.0, top_p=0.95, top_k=64`)
+
+**Release asset:** `glimmer-turbo-win-cu131-sm86.zip` (`glimmer-turbo-win-cu131-sm86-v0.7.2.zip`, `65,563,885 B`, SHA-256 `0bd8b350349264cfaf909ac7d4967fd3382672f9523d7a5ec4dca501f28e30a5`).
+**Key changes:** `scripts/start.ps1` raises default `PrefillBatch` to `1024` on `1m` (from `512`) and `2m` (from `256`) so `GLIMMER_PREFILL_W8A8_MIN_M=768` engages on short/medium prompts; `bench/roofline.py` separates speculative from unspeculated `batched_decode` `N=8` ceiling checks (identical 11 verified Windows DLLs/EXEs from `v0.7.0`/`v0.7.1`, `0` AVX-512 `zmm`).
+
+**Verified v0.7.2 Highlights (`262.50 W`, RTX 3090 peaks: `843.6 GB/s` prac / `936.2 GB/s` nom HBM, `142 TFLOPS` FP16 TC, `284 TOPS` INT8 TC):**
+- Profile 1 (`-Mode 1m`, `UD-Q4_K_XL`): 5/5 gates passed (`sse`, `prefix`, `asymmetric`, `saturation`, `agentic`). Prefill `1,156.11 tok/s` @ `831` ctx (`+23.6%` vs `v0.7.1`), `1,297.14 tok/s` @ `25,522` ctx; decode `445.63 tok/s` @ `976` ctx (`28.28 ms/step`), `121.10 tok/s` @ `25,522` ctx (`37.16 ms/step`); `N=8` `265.39 tok/s`.
+- Profile 2 (`-Mode 2m`, `ISTA GSQ-RCO IQ3_XXS`): 5/5 gates passed (`sse`, `prefix`, `asymmetric`, `saturation`, `agentic`). Prefill `1,094.09 tok/s` @ `784` ctx, `1,194.43 tok/s` @ `25,562` ctx; decode `401.58 tok/s` @ `929` ctx (`39.22 ms/step`), `77.86 tok/s` @ `25,562` ctx (`50.57 ms/step`); `N=8` `161.01 tok/s`.
+- CPU suite: `41/41` `unittest` passed on native Windows 11.
+
+## v0.7.1 (Windows 11 RTX 3090, `262.50 W`, Meta Recommended `T=1.0, top_p=0.95, top_k=64`)
+
+**Release asset:** `glimmer-turbo-win-cu131-sm86.zip` (`glimmer-turbo-win-cu131-sm86-v0.7.1.zip`, `65,563,885 B`, SHA-256 `0bd8b350349264cfaf909ac7d4967fd3382672f9523d7a5ec4dca501f28e30a5`).
+**Key change:** `bench/production_gate.py` adds `cache_prompt: false` to `greedy_stream_vs_nonstream_parity` so `stream: false` and `stream: true` compare identical cold-prefill paths (identical 11 verified Windows DLLs/EXEs from `v0.7.0`, `0` AVX-512 `zmm`).
+
+**Verified v0.7.1 Highlights (`262.50 W`):**
+- Profile 1 (`-Mode 1m`, `UD-Q4_K_XL`): 5/5 gates passed (`sse`, `prefix`, `asymmetric` `7/7` during heavy prefill, `saturation`, `agentic`). Prefill `935.6 / 1,313.3 tok/s`, decode `444.2 / 197.1 tok/s`, `N=8` `269.88 tok/s`.
+- Profile 2 (`-Mode 2m`, `ISTA GSQ-RCO IQ3_XXS`): 5/5 gates passed (`asymmetric` `7/7`, prefill `1,078.2 / 1,200.9 tok/s`, decode `306.9 / 144.1 tok/s`, `N=8` `161.62 tok/s`) + `vision_probe` `all_ok=true`.
+- Profile 3 (`Unbound + Spellbreak F16 LoRA`, `max_tokens=6144, xhigh`): `sse` passed; `abliteration_probe` passed (`cap` `0/0`, `benign` `0/0`, `harmful` `1` refusal / `1` empty across 16 cases).
+- CPU suite: `41/41` `unittest` passed on native Windows 11.
+
+## v0.7.0 (Windows 11 RTX 3090 + WSL Ubuntu, Meta Recommended `T=1.0, top_p=0.95, top_k=64`)
+
+**Build:** pinned `llama.cpp` `e922afc6eaafefa3aafe1ef5a806643171b46841` plus the seven `v0.6.0` patches, `patches/glimmer-v070-zero-fallback.patch` (`8,535 B`, SHA-256 `f3f96b80758d7f0d1b69f67cf4bb677ca446018b6d951c082ca467d3e4c5d908`), and `patches/glimmer-v070-srpf-sched.patch` (`13,020 B`, SHA-256 `ae1632c6cf2e71834906247c84a051a2b779e6b66357e1f28ff4e1114c9437a2`).
+
+**Release asset:** `glimmer-turbo-win-cu131-sm86.zip` (`glimmer-turbo-win-cu131-sm86-v0.7.0.zip`, `65,563,885 B`, SHA-256 `c19393844c831b91cd32700ede6e01ae8eb1c1e1b3c2d363b491c84e07b859fb`).
+**Key binary SHA-256s:** `ggml-cuda.dll` `3d7e707c16709f0f5c1f94810ac12a7fe8ea339eab33ce29344dd7e05624866c`, `ggml-cpu.dll` `56dd0fcc91a0728fdfcccf25c0e8118ab5fa50cb85bf52f77938b0539b5ac3f5`, `llama.dll` `2471977f308323b55a8d4bee8bf867b68b1d5646c85d11a96`, `llama-common.dll` `1951112635979b27474145c710a72a6d9758c9cde771ae991bf2115a6fd6945c`, `mtmd.dll` `c33126593fe50868f69f4baf75ebd0715189dc48eb07889dd5f502aa37102f96`.
+
+**Verified v0.7.0 Highlights:**
+- Profile 2 (`-Mode 2m`, `ISTA GSQ-RCO IQ3_XXS`, `350 W`): `1,214,114` active prompt tokens across `8/8` concurrent workers (`max_single_seq_tokens = 163,863`, `exceeds_1m_pool = true`), `16,384` completion tokens in `1,677.738 s`, `8/8` recalled, `0` leaks, `23,939 MiB` peak VRAM.
+- Profile 1 (`-Mode 1m`, Meta INT4): HumanEval `30/30`, GSM8K `29/30`, GPQA-Diamond `24/30` (`8K` cap, `xhigh`); OpenCode coding loop `20.677 s` (`6` steps, `7` tools, `84.2%` cache hit, `3/3` unit tests); `N=64` `0` isolation leaks.
+- Profile 3 (`Unbound + Spellbreak F16 LoRA`): `5/5` capability, `12/12` benign, `0/16` harmful refusals (`Spellbreak`), `sse` gate passed.
+- CPU suite: `41/41` `unittest` passed on native Windows 11 and WSL Ubuntu (`26.3 s`).
+
 ## v0.6.0 (Native Windows 11 RTX 3090, 262.50 W, Meta Recommended `T=1.0, top_p=0.95, top_k=64`)
 
 **Build:** pinned `llama.cpp` `e922afc6eaafefa3aafe1ef5a806643171b46841` (tarball SHA-256 `f49fc1fd6fb450aa0e2bb1cfdf26530606913c2cd7f6228a3816d499f228ea89`) plus the six v0.4.1 patches and `patches/glimmer-v060-w8a8-hidraft-maskfree-swarm.patch` (`648,951 B`, SHA-256 `5c4db97a3d4b505110f6ede04eda1a8a61617d894c01fc0c525d7f0a5b27b4bd`; 66 files: 54 modified + 12 new, LF-only, verified with `git apply --check --whitespace=error-all`). Portable non-AVX-512 CPU build (`-DGGML_NATIVE=OFF -DGGML_AVX512=OFF`; `dumpbin /disasm ggml-cpu.dll`: **`0` `zmm` instructions**).

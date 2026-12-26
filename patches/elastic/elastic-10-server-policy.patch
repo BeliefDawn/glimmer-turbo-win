@@ -173,9 +173,9 @@ index 9c5be6a..d6a626c 100644
 +            mparams.vram_swap = params_base.mmproj_vram_swap ||
 +                (has_draft && mparams.use_gpu && params_base.n_parallel == 1 &&
 +                 params_base.mmproj_evict_draft != common_params::draft_swap_mode::off);
-             if (mparams.vram_swap) {
-                 // the transient swap needs a GPU device, even if GPU
-                 // offloading was disabled with --no-mmproj-offload
+             if (mparams.vram_swap && !mparams.use_gpu) {
+                 SRV_ERR("%s", "mmproj-vram-swap cannot be combined with --no-mmproj-offload or --mmproj-device none (zero-fallback)\n");
+                 return false;
 @@ -1858,6 +1904,22 @@ private:
              model_dft = nullptr;
          }

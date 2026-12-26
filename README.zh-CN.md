@@ -1,6 +1,6 @@
 # Glimmer Turbo Win：弹性显存实验分支
 
-基于 [ApatheticMioz/glimmer-turbo-win v0.6.0](https://github.com/ApatheticMioz/glimmer-turbo-win/tree/v0.6.0)。面向 Windows、单张 CUDA 显卡、单 slot 的 Muse Glimmer 1.5 30B INT4 + DFlash-2。此分支仅提供源码补丁，上游发布的二进制不含这些改动。
+基于 [ApatheticMioz/glimmer-turbo-win v0.7.4](https://github.com/ApatheticMioz/glimmer-turbo-win/tree/v0.7.4)。面向 Windows、单张 CUDA 显卡、单 slot 的 Muse Glimmer 1.5 30B INT4 + DFlash-2。此分支仅提供源码补丁，上游发布的二进制不含这些改动。
 
 ## 构建和使用
 
@@ -22,7 +22,9 @@
 
 ## 限制
 
-干净构建已通过 32 项仓库测试及五图、后续文本请求。此前缩容版两次各回收 416 MiB，分别保留 39928 和 15928 个前缀 token。首次公开时，新默认阈值下的 512K 回归仍在进行，未验证内置网页界面。
+v0.7.4 基线通过 43 项仓库测试和工程规范检查。512K 配置下，Batch 256 通过部分缩容、磁盘恢复、重新扩容及五图换出测试。4269 token 输入下，Batch 512 的预填充中位数比 256 快 8.2%，请求后可用显存少 314 MiB。长窗口示例仍采用 256；新版尚未重跑近满窗口。构建时内置网页校验文件下载失败，测试覆盖 API。详见[实测数据](ELASTIC.md#measurement-notes)。
+
+Windows 构建在上游 10 个补丁后依次应用 `patches/elastic/` 内的 4 个补丁，Linux 脚本未接入。此前基于 v0.6.0 的实验版已用默认双阈值通过 523904 输入、144 输出的检索及近满五图测试，外部采样最低剩余 567 MiB。清空后重新扩容，再从 160K 缩至 64K，保留 39939 个前缀 token。未验证内置网页界面。
 
 512K 是上下文上限，能否填满取决于实时显存。测试用重复文本和五张相同的合成图，不能代表任意真实任务。阈值需结合图像大小和其他显存负载调整。强制 `on` 跳过媒体最低余量检查。扩容失败可能清空当前 slot；草稿恢复失败会终止进程，补丁不负责自动重启。请先在隔离实例验证。
 
