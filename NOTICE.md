@@ -1,5 +1,14 @@
 # Notices and attribution
 
+## Elastic VRAM fork
+
+- Patches 08 through 11 build on [glimmer-turbo-win v0.6.0](https://github.com/ApatheticMioz/glimmer-turbo-win/tree/v0.6.0) and the pinned llama.cpp tree. Retain the MIT notices in `LICENSE`, `LICENSE.llama.cpp` and `LICENSE.upstream-glimmer-turbo`.
+- Draft weight swapping adapts work by HermiG in [llama.cpp PR 28346](https://github.com/ggml-org/llama.cpp/pull/28346), revision `1e18a1d8e30746a4c824ef31cbd0349c93c22550`. The existing mtmd media swap handles the projector.
+- The fixed-address KV design was informed by [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) and its `ElasticArray` and pooled KV design. No Basalt library is linked or distributed here.
+- This experimental fork was developed with AI assistance. NVIDIA headers, model files, private deployments and build products are not included in the Elastic patches.
+
+## Original distribution
+
 `glimmer-turbo-win` packages a native Windows build/launch workflow around
 [NevermindNilas/glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) (MIT), which is a patch
 against [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) pinned at commit

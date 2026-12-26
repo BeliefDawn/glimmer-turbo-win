@@ -9,6 +9,7 @@ param(
     [int]$Jobs = 0,
     [string]$CudaHome = '',
     [string]$BuildDir = '',
+    [string]$NvmlHeader = '',
     [switch]$ForceReextract
 )
 $ErrorActionPreference = 'Stop'
@@ -234,6 +235,11 @@ foreach ($name in $expectedCuda.Keys) {
     }
 }
 
+& (Join-Path $PSScriptRoot 'apply-elastic.ps1') -Source $Source
+if ($NvmlHeader) {
+    if (!(Test-Path -LiteralPath $NvmlHeader -PathType Leaf)) { throw 'Provide the path to the NVIDIA nvml.h header' }
+    Copy-Item -LiteralPath $NvmlHeader -Destination (Join-Path $Source 'ggml\src\nvml.h')
+}
 New-Item -ItemType Directory -Force $BuildDir | Out-Null
 $bat = Join-Path $BuildDir 'build-win.bat'
 $log = Join-Path $BuildDir 'build.log'

@@ -1,5 +1,6 @@
 * text=auto eol=lf
 patches/* -text
+patches/elastic/*.patch -text
 *.ps1 text eol=lf
 *.py text eol=lf
 *.jinja text eol=lf

@@ -1,0 +1,618 @@
+diff --git a/include/llama.h b/include/llama.h
+index 1a3ea35..e3c940d 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -439,6 +439,7 @@ extern "C" {
+         // a source/target/parent context
+         // can be utilized in various ways, for example by sharing results or llama_memory between 2 contexts
+         struct llama_context * ctx_other;
++        uint32_t kv_vram_floor; // experimental Glimmer: 0 keeps the full allocation
+     };
+ 
+     struct llama_model_tensor_override {
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index e319ce5..073dd09 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -8,6 +8,7 @@
+ #include "llama-batch.h"
+ #include "llama-io.h"
+ #include "llama-memory.h"
++#include "llama-kv-cache-iswa.h"
+ #include "llama-mmap.h"
+ #include "llama-model.h"
+ #include "llama-moe-cache.h"
+@@ -618,6 +619,7 @@ llama_context::llama_context(
+             /*.ctx_type  =*/ cparams.ctx_type,
+             /*.mem_other =*/ llama_get_memory(cparams.ctx_other),
+             /*.no_alloc  =*/ model.no_alloc(),
++            /*.kv_vram_floor =*/ params.kv_vram_floor,
+         };
+ 
+         memory.reset(model.create_memory(params_mem, cparams));
+@@ -5136,6 +5138,7 @@ llama_context_params llama_context_default_params() {
+         /*.sampler                     =*/ nullptr,
+         /*.n_sampler                   =*/ 0,
+         /*.ctx_other                   =*/ nullptr,
++        /*.kv_vram_floor               =*/ 0,
+     };
+ 
+     return result;
+@@ -5625,6 +5628,11 @@ int32_t llama_set_adapter_cvec(
+ // memory
+ //
+ 
++void llama_glimmer_kv_trim(llama_context * ctx, uint32_t prompt_rows, uint32_t uncached_rows) {
++    auto * mem = dynamic_cast<llama_kv_cache_iswa *>(llama_get_memory(ctx));
++    if (mem) mem->get_base()->trim_for_prompt(prompt_rows, uncached_rows);
++}
++
+ void llama_memory_clear(llama_memory_t mem, bool data) {
+     if (!mem) {
+         return;
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+index c7d1685..bc24b91 100644
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -150,6 +150,14 @@ LLAMA_API size_t llama_model_lazy_size(const struct llama_model * model);
+ 
+ LLAMA_API ggml_backend_dev_t llama_model_get_device(const struct llama_model * model, int i);
+ 
++// EXPERIMENTAL: runtime-evict/restore the model's unique GPU weight buffers (draft weight swap)
++LLAMA_API bool llama_model_weights_swap_prepare(const struct llama_model * model);
++LLAMA_API bool llama_model_weights_swap_evict(const struct llama_model * model);
++LLAMA_API bool llama_model_weights_swap_restore(const struct llama_model * model);
++LLAMA_API size_t llama_model_weights_swap_size(const struct llama_model * model);
++
++LLAMA_API void llama_glimmer_kv_trim(struct llama_context * ctx, uint32_t prompt_rows, uint32_t uncached_rows);
++
+ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_context * ctx);
+ 
+ // RAM that the system can give without swapping: MemAvailable, or less under a cgroup memory limit, 0 if unknown
+diff --git a/src/llama-kv-cache-iswa.cpp b/src/llama-kv-cache-iswa.cpp
+index 89cee9a..c426760 100644
+--- a/src/llama-kv-cache-iswa.cpp
++++ b/src/llama-kv-cache-iswa.cpp
+@@ -28,9 +28,10 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+     const  layer_reuse_cb & reuse,
+     const  layer_share_cb & share,
+                 ggml_type   type_k_swa,
+-                ggml_type   type_v_swa) :
++                ggml_type   type_v_swa,
++                 uint32_t   kv_floor) :
+     llama_kv_cache_iswa(model, no_alloc, model.hparams, type_k, type_v, v_trans, offload, swa_full, unified,
+-            kv_size, n_seq_max, n_ubatch, mem_other, filter, reuse, share, type_k_swa, type_v_swa) {
++            kv_size, n_seq_max, n_ubatch, mem_other, filter, reuse, share, type_k_swa, type_v_swa, kv_floor) {
+ }
+ 
+ llama_kv_cache_iswa::llama_kv_cache_iswa(
+@@ -51,7 +52,8 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+     const  layer_reuse_cb & reuse,
+     const  layer_share_cb & share,
+                 ggml_type   type_k_swa,
+-                ggml_type   type_v_swa) : unified(unified) {
++                ggml_type   type_v_swa,
++                 uint32_t   kv_floor) : unified(unified) {
+ 
+     // chain filters
+     const layer_filter_cb filter_base = [&](int32_t il) {
+@@ -99,7 +101,7 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+     kv_base = std::make_unique<llama_kv_cache>(
+             model, no_alloc, hparams, type_k, type_v,
+             v_trans, offload, unified, size_base, n_seq_max,
+-            0, LLAMA_SWA_TYPE_NONE, mem_other_base, filter_base, reuse, share);
++            0, LLAMA_SWA_TYPE_NONE, mem_other_base, filter_base, reuse, share, "", false, kv_floor);
+ 
+     LLAMA_LOG_INFO("%s: creating     SWA KV cache, size = %u cells\n", __func__, size_swa);
+ 
+diff --git a/src/llama-kv-cache-iswa.h b/src/llama-kv-cache-iswa.h
+index 9548c8c..20486e9 100644
+--- a/src/llama-kv-cache-iswa.h
++++ b/src/llama-kv-cache-iswa.h
+@@ -30,7 +30,8 @@ public:
+         const  layer_reuse_cb & reuse,
+         const  layer_share_cb & share,
+                     ggml_type   type_k_swa = GGML_TYPE_COUNT,
+-                    ggml_type   type_v_swa = GGML_TYPE_COUNT);
++                    ggml_type   type_v_swa = GGML_TYPE_COUNT,
++                     uint32_t   kv_floor = 0);
+ 
+     llama_kv_cache_iswa(
+             const llama_model & model,
+@@ -50,7 +51,8 @@ public:
+         const  layer_reuse_cb & reuse,
+         const  layer_share_cb & share,
+                     ggml_type   type_k_swa = GGML_TYPE_COUNT,
+-                    ggml_type   type_v_swa = GGML_TYPE_COUNT);
++                    ggml_type   type_v_swa = GGML_TYPE_COUNT,
++                     uint32_t   kv_floor = 0);
+ 
+     ~llama_kv_cache_iswa() = default;
+ 
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 43b00d6..9bdb4fa 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -115,7 +115,8 @@ llama_kv_cache::llama_kv_cache(
+     const  layer_reuse_cb & reuse,
+     const  layer_share_cb & share,
+                const char * name_tag,
+-                     bool   is_indexer) :
++                     bool   is_indexer,
++                 uint32_t   kv_floor) :
+     model(model), hparams(hparams), v_trans(v_trans),
+     n_seq_max(n_seq_max), n_stream(unified ? 1 : n_seq_max), n_swa(n_swa), is_indexer(is_indexer),
+     attn_rot_bufs(no_alloc), swa_type(swa_type), ctxs_bufs(no_alloc),
+@@ -310,6 +311,43 @@ llama_kv_cache::llama_kv_cache(
+ 
+     // allocate the tensors and initialize the buffers to avoid NaNs in the padding
+     for (auto & [buft, ctx] : ctx_map) {
++        if (kv_floor && kv_floor < kv_size && !no_alloc && !other && !v_trans &&
++            offload && ctx_map.size() == 1 && n_seq_max == 1 && swa_type == LLAMA_SWA_TYPE_NONE &&
++            type_k == GGML_TYPE_Q8_0 && type_v == GGML_TYPE_Q8_0) {
++            using open_fn = ggml_backend_buffer_t (*)(ggml_backend_buffer_type_t, size_t, size_t,
++                                                       size_t, size_t, size_t, size_t *);
++            auto reg = ggml_backend_dev_backend_reg(ggml_backend_buft_get_device(buft));
++            auto open = (open_fn) ggml_backend_reg_get_proc_address(reg, "glimmer_kv_open");
++            auto resize = (resize_fn) ggml_backend_reg_get_proc_address(reg, "glimmer_kv_resize");
++            std::vector<ggml_tensor *> tensors, views;
++            for (auto * t = ggml_get_first_tensor(ctx.get()); t; t = ggml_get_next_tensor(ctx.get(), t)) {
++                (t->view_src ? views : tensors).push_back(t);
++            }
++            const bool uniform = !tensors.empty() && std::all_of(tensors.begin(), tensors.end(), [&](ggml_tensor * t) {
++                return t->type == GGML_TYPE_Q8_0 && ggml_is_contiguous(t) && t->ne[1] == kv_size &&
++                       t->nb[1] == tensors.front()->nb[1] && ggml_nbytes(t) == kv_size*t->nb[1];
++            });
++            if (open && resize && uniform) {
++                size_t stride = 0;
++                ggml_backend_buffer_ptr buf(open(buft, tensors.size(), kv_size, tensors.front()->nb[1],
++                    ggml_backend_buft_get_alloc_size(buft, tensors.front()), kv_floor, &stride));
++                if (!buf) throw std::runtime_error("elastic KV: failed to reserve address range or initial pages");
++                auto * base = static_cast<uint8_t *>(ggml_backend_buffer_get_base(buf.get()));
++                for (size_t i = 0; i < tensors.size(); ++i) {
++                    GGML_ASSERT(ggml_backend_tensor_alloc(buf.get(), tensors[i], base + i*stride) == GGML_STATUS_SUCCESS);
++                }
++                for (auto * v : views) {
++                    GGML_ASSERT(ggml_backend_view_init(v) == GGML_STATUS_SUCCESS);
++                }
++                ctxs_bufs.bufs.emplace_back(std::move(ctx), std::move(buf));
++                resize_kv = resize;
++                elastic_floor = elastic_rows = kv_floor;
++                LLAMA_LOG_WARN("elastic KV: active, %zu tensors, floor=%u capacity=%u step=32768\n",
++                               tensors.size(), kv_floor, kv_size);
++                continue;
++            }
++        }
++        if (kv_floor && !no_alloc) LLAMA_LOG_WARN("elastic KV: incompatible layout or floor; using full allocation\n");
+         ggml_backend_buffer_t buf = ctxs_bufs.emplace(std::move(ctx), buft, "kv cache");
+ 
+         LLAMA_LOG_INFO("%s: %10s KV buffer size = %8.2f MiB\n", __func__, ggml_backend_buffer_name(buf), ggml_backend_buffer_get_size(buf)/1024.0/1024.0);
+@@ -456,12 +494,55 @@ void llama_kv_cache::init_rotation(const char * name_tag) {
+     }
+ }
+ 
++bool llama_kv_cache::ensure_rows(uint32_t rows) {
++    if (!resize_kv || rows <= elastic_rows) return true;
++    if (rows > get_size()) return false;
++    // A restore spanning several steps must remain partially reclaimable.
++    const auto buf = ctxs_bufs.bufs.front().second.get();
++    const uint32_t target = std::min(get_size(), GGML_PAD(rows, elastic_step));
++    uint32_t current = elastic_rows;
++    while (current < target) {
++        const uint32_t next = std::min(target, GGML_PAD(current + 1, elastic_step));
++        if (!resize_kv(buf, next, false)) {
++            if (current > elastic_rows) GGML_ASSERT(resize_kv(buf, elastic_rows, true));
++            LLAMA_LOG_ERROR("elastic KV: cannot extend from %u to %u rows\n", elastic_rows, target);
++            return false;
++        }
++        current = next;
++    }
++    elastic_rows = target;
++    return true;
++}
++
++void llama_kv_cache::trim_for_prompt(uint32_t prompt_rows, uint32_t uncached_rows) {
++    if (!resize_kv || elastic_rows <= elastic_floor || !v_cells[0].get_used()) return;
++    // Physical positions can exceed token count after tree verification.
++    // Protect the live prefix, pending input and a decode allowance.
++    const uint64_t high = v_cells[0].used_max_p1();
++    const uint64_t need = std::max<uint64_t>(prompt_rows, high + uncached_rows) + 8192;
++    if (need >= elastic_rows) return;
++    const uint32_t keep = std::max(elastic_floor, GGML_PAD(uint32_t(need), elastic_step));
++    if (keep + 2*elastic_step > elastic_rows) return;
++    if (resize_kv(ctxs_bufs.bufs.front().second.get(), keep, true)) {
++        LLAMA_LOG_INFO("elastic KV: partial trim %u -> %u rows, live_high=%u prompt=%u uncached=%u\n",
++                       elastic_rows, keep, uint32_t(high), prompt_rows, uncached_rows);
++        elastic_rows = keep;
++    }
++}
++
++void llama_kv_cache::trim_empty() {
++    if (resize_kv && elastic_rows > elastic_floor && !v_cells[0].get_used()) {
++        if (resize_kv(ctxs_bufs.bufs.front().second.get(), elastic_floor, true)) elastic_rows = elastic_floor;
++    }
++}
++
+ void llama_kv_cache::clear(bool data) {
+     for (uint32_t s = 0; s < n_stream; ++s) {
+         v_cells[s].reset();
+         v_heads[s] = 0;
+     }
+ 
++    trim_empty();
+     if (data) {
+         for (auto & [_, buf] : ctxs_bufs) {
+             ggml_backend_buffer_clear(buf.get(), 0);
+@@ -523,6 +604,7 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
+         }
+     }
+ 
++    if (p0 == 0 && p1 == std::numeric_limits<llama_pos>::max()) trim_empty();
+     return true;
+ }
+ 
+@@ -867,6 +949,16 @@ llama_memory_context_ptr llama_kv_cache::init_update(llama_context * lctx, bool
+ 
+ llama_kv_cache::slot_info_vec_t llama_kv_cache::prepare(const std::vector<llama_ubatch> & ubatches) {
+     llama_kv_cache::slot_info_vec_t res;
++    // Both the single-ubatch fast path and look-ahead must cover every
++    // physical tree slot and the padded prefix read by attention.
++    const auto commit_rows = [&]() {
++        if (!resize_kv || res.empty()) return;
++        uint32_t high = v_cells[0].used_max_p1();
++        for (const auto & info : res) {
++            for (auto idx : info.idxs[0]) high = std::max(high, uint32_t(idx + 1));
++        }
++        if (!ensure_rows(std::min(get_size(), GGML_PAD(high, 512u)))) res.clear();
++    };
+ 
+     // a single ubatch needs no look-ahead: there is no later one that has to see its cells
+     if (ubatches.size() == 1 && (ggml_loopopt() & 256)) {
+@@ -874,6 +966,7 @@ llama_kv_cache::slot_info_vec_t llama_kv_cache::prepare(const std::vector<llama_
+         if (!sinfo.empty()) {
+             res.push_back(std::move(sinfo));
+         }
++        commit_rows();
+         return res;
+     }
+ 
+@@ -937,6 +1030,7 @@ llama_kv_cache::slot_info_vec_t llama_kv_cache::prepare(const std::vector<llama_
+         return {};
+     }
+ 
++    commit_rows();
+     return res;
+ }
+ 
+@@ -981,6 +1075,7 @@ bool llama_kv_cache::update(llama_context * lctx, bool do_shift, const stream_co
+     }
+ 
+     if (do_shift) {
++        if (!ensure_rows(get_size())) return false;
+         if (!get_can_shift()) {
+             GGML_ABORT("The current KV cache / model configuration does not support K-shift");
+         }
+@@ -3005,6 +3100,12 @@ const slot_info_vec_t *   sinfos_in) {
+         bool res = true;
+         res = res && state_read_meta(io, strm, cell_count, sinfo, seq_id, sinfos_in ? &(*sinfos_in)[s] : nullptr);
+ 
++        if (resize_kv && res && !ensure_rows(v_cells[strm].used_max_p1())) {
++            // No tensor writes have started. Discard metadata without
++            // attempting to zero the inaccessible destination.
++            seq_rm(seq_id, -1, -1);
++            throw std::runtime_error("elastic KV: insufficient VRAM for state restore");
++        }
+         try {
+             res = res && state_read_data(io, strm, cell_count, sinfo);
+         } catch (...) {
+@@ -3543,6 +3644,10 @@ void llama_kv_cache::state_clear(llama_seq_id seq_id, uint32_t strm, const slot_
+     seq_rm(seq_id, -1, -1);
+ 
+     // zero the K/V data of the failed restore attempt - the attention can still read the data of free cells
++    if (resize_kv && !v_cells[strm].get_used()) {
++        ggml_backend_buffer_clear(ctxs_bufs.bufs.front().second.get(), 0);
++        return;
++    }
+     if (sinfo.empty() || sinfo.size() == 0) {
+         return;
+     }
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
+index 1d8c693..321f954 100644
+--- a/src/llama-kv-cache.h
++++ b/src/llama-kv-cache.h
+@@ -116,7 +116,8 @@ public:
+         // a model can hold more than one cache, so the tensor names have to stay unique
+                  const char *   name_tag = "",
+         // lightning indexer keys are rotated with the indexer RoPE parameters
+-                       bool   is_indexer = false);
++                       bool   is_indexer = false,
++                   uint32_t   kv_floor = 0);
+ 
+     ~llama_kv_cache() = default;
+ 
+@@ -274,6 +275,8 @@ public:
+     // true if llama_kv_cell_ext holds information that has to survive a state save/restore
+     bool has_cell_ext() const;
+ 
++    void trim_for_prompt(uint32_t prompt_rows, uint32_t uncached_rows);
++
+     // for every token of the ubatch, the ids of the n tokens that precede it in its sequence
+     // example for M-RoPE image case: tokens A B X X X C, where X is a 3-token image at pos 2 spanning positions 2..4:
+     //   tok: A B X X X C
+@@ -345,6 +348,13 @@ private:
+ 
+     // ggml contexts for the KV cache along with the allocated backend buffers:
+     llama_memory_bufs ctxs_bufs;
++    using resize_fn = bool (*)(ggml_backend_buffer_t, size_t, bool);
++    resize_fn resize_kv = nullptr;
++    uint32_t elastic_floor = 0;
++    uint32_t elastic_rows = 0;
++    static constexpr uint32_t elastic_step = 32768;
++    bool ensure_rows(uint32_t rows);
++    void trim_empty();
+ 
+     // the current index from where we start searching for a free slot in the ring buffer of KV cells (see find_slot())
+     // note: this is not part of the KV state and it's only used to speed-up the find_slot() method
+diff --git a/src/llama-memory.h b/src/llama-memory.h
+index 47de1d3..d8d58aa 100644
+--- a/src/llama-memory.h
++++ b/src/llama-memory.h
+@@ -31,6 +31,7 @@ struct llama_memory_params {
+ 
+     // only simulate the memory allocations
+     bool no_alloc;
++    uint32_t kv_vram_floor = 0;
+ };
+ 
+ // the tensor contexts and backend buffers of a memory instance
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 2a63fe1..87c3b43 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1492,6 +1492,20 @@ struct llama_model::impl {
+     // contexts where the model tensors metadata is stored as well as the corresponding buffers:
+     std::vector<std::pair<ggml_context_ptr, std::vector<ggml_backend_buffer_ptr>>> ctxs_bufs;
+ 
++    // EXPERIMENTAL: runtime eviction/restore of unique device weight buffers (draft weight swap)
++    struct wswap_part {
++        size_t ctx_idx = 0;
++        size_t buf_idx = 0;
++        ggml_context * ctx = nullptr;
++        ggml_backend_buffer_type_t buft = nullptr;
++        size_t size = 0;
++        std::vector<std::pair<ggml_tensor *, ptrdiff_t>> tensors;
++        ggml_backend_buffer_ptr host;
++        bool evicted = false;
++    };
++    std::vector<wswap_part> wswap;
++    bool wswap_prepared = false;
++
+     // bytes of the tensors that are read on demand from the mapped file
+     size_t lazy_size = 0;
+ 
+@@ -2709,14 +2723,173 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_model::memory_breakdown() con
+             ret[buft] += ggml_backend_alloc_ctx_tensors_from_buft_size(ctx.get(), buft);
+         } else {
+             for (const auto & buf : bufs) {
+-                // GGML_ASSERT(ggml_backend_buffer_get_base(buf.get()) != nullptr); // multi_buffer does not have a defined base
+-                ret[ggml_backend_buffer_get_type(buf.get())] += ggml_backend_buffer_get_size(buf.get());
++                if (buf) { // temporarily null while evicted
++                    // GGML_ASSERT(ggml_backend_buffer_get_base(buf.get()) != nullptr); // multi_buffer does not have a defined base
++                    ret[ggml_backend_buffer_get_type(buf.get())] += ggml_backend_buffer_get_size(buf.get());
++                }
+             }
+         }
+     }
+     return ret;
+ }
+ 
++namespace {
++static void model_wswap_repoint(ggml_context * ctx, ggml_backend_buffer_t from, ggml_backend_buffer_t to) {
++    auto * from_base = reinterpret_cast<uint8_t *>(ggml_backend_buffer_get_base(from));
++    auto * to_base   = reinterpret_cast<uint8_t *>(ggml_backend_buffer_get_base(to));
++    for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
++        if (t->buffer != from) {
++            continue;
++        }
++        if (t->data) {
++            const ptrdiff_t off = reinterpret_cast<uint8_t *>(t->data) - from_base;
++            t->data = to_base + off;
++        }
++        t->buffer = to;
++    }
++}
++} // namespace
++
++bool llama_model::weight_swap_prepare() {
++    if (pimpl->wswap_prepared) {
++        return true;
++    }
++    pimpl->wswap.clear();
++    auto & cb = pimpl->ctxs_bufs;
++    for (size_t i = 0; i < cb.size(); ++i) {
++        auto & [ctx_ptr, bufs] = cb[i];
++        for (size_t j = 0; j < bufs.size(); ++j) {
++            ggml_backend_buffer_t buf = bufs[j].get();
++            if (ggml_backend_buffer_is_host(buf)) {
++                continue;
++            }
++            if (ggml_backend_buffer_get_base(buf) == nullptr) {
++                continue;
++            }
++            if (!pimpl->mappings.empty()) {
++                ggml_backend_dev_t dev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(buf));
++                if (dev) {
++                    ggml_backend_dev_props props;
++                    ggml_backend_dev_get_props(dev, &props);
++                    if (props.caps.buffer_from_host_ptr) {
++                        continue;
++                    }
++                }
++            }
++            const size_t size = ggml_backend_buffer_get_size(buf);
++            if (size == 0) {
++                continue;
++            }
++            impl::wswap_part p;
++            p.ctx_idx = i;
++            p.buf_idx = j;
++            p.ctx     = ctx_ptr.get();
++            p.buft    = ggml_backend_buffer_get_type(buf);
++            p.size    = size;
++            auto * base = reinterpret_cast<uint8_t *>(ggml_backend_buffer_get_base(buf));
++            for (ggml_tensor * t = ggml_get_first_tensor(ctx_ptr.get()); t != nullptr; t = ggml_get_next_tensor(ctx_ptr.get(), t)) {
++                if (t->buffer != buf || t->data == nullptr) {
++                    continue;
++                }
++                p.tensors.emplace_back(t, reinterpret_cast<uint8_t *>(t->data) - base);
++            }
++            if (p.tensors.empty()) {
++                continue;
++            }
++            pimpl->wswap.push_back(std::move(p));
++        }
++    }
++    pimpl->wswap_prepared = !pimpl->wswap.empty();
++    return pimpl->wswap_prepared;
++}
++
++bool llama_model::weight_swap_evict() {
++    if (!pimpl->wswap_prepared) {
++        return false;
++    }
++    // Snapshot immutable weights once. Do not change any live pointer until
++    // the complete snapshot exists. Failed allocations unwind via RAII.
++    if (!pimpl->wswap.front().host) {
++        size_t avail = 0, total = 0;
++        auto cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
++        if (!cpu) return false;
++        ggml_backend_dev_memory(cpu, &avail, &total);
++        if (avail < weight_swap_size() + (12ULL << 30)) {
++            LLAMA_LOG_ERROR("draft cache: insufficient RAM for snapshot plus 12 GiB reserve\n");
++            return false;
++        }
++        const auto start = ggml_time_us();
++        std::vector<ggml_backend_buffer_ptr> cache;
++        for (auto & p : pimpl->wswap) {
++            cache.emplace_back(ggml_backend_buft_alloc_buffer(ggml_backend_cpu_buffer_type(), p.size));
++            if (!cache.back()) return false;
++            ggml_backend_buffer_set_usage(cache.back().get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++            auto * base = static_cast<uint8_t *>(ggml_backend_buffer_get_base(cache.back().get()));
++            for (auto & [t, off] : p.tensors) {
++                if (!t->view_src) ggml_backend_tensor_get(t, base + off, 0, ggml_nbytes(t));
++            }
++        }
++        for (size_t i = 0; i < cache.size(); ++i) pimpl->wswap[i].host = std::move(cache[i]);
++        LLAMA_LOG_INFO("draft cache: snapshot ready in %.1f ms\n", (ggml_time_us()-start)/1000.0);
++    }
++    for (auto & p : pimpl->wswap) {
++        if (p.evicted) continue;
++        auto & bufs = pimpl->ctxs_bufs[p.ctx_idx].second;
++        ggml_backend_buffer_t buf = bufs[p.buf_idx].get();
++        model_wswap_repoint(p.ctx, buf, p.host.get());
++        bufs[p.buf_idx].reset();
++        p.evicted = true;
++    }
++    return true;
++}
++
++bool llama_model::weight_swap_restore() {
++    if (!pimpl->wswap_prepared) {
++        return false;
++    }
++    const auto start = ggml_time_us();
++    std::vector<ggml_backend_buffer_ptr> pending(pimpl->wswap.size());
++    for (size_t i = 0; i < pending.size(); ++i) {
++        const auto & p = pimpl->wswap[i];
++        if (!p.evicted) continue;
++        pending[i].reset(ggml_backend_buft_alloc_buffer(p.buft, p.size));
++        if (!pending[i]) return false;
++    }
++    const auto allocated = ggml_time_us();
++    for (size_t i = 0; i < pending.size(); ++i) {
++        auto & p = pimpl->wswap[i];
++        if (!p.evicted) {
++            continue;
++        }
++        auto & bufs = pimpl->ctxs_bufs[p.ctx_idx].second;
++        bufs[p.buf_idx] = std::move(pending[i]);
++        ggml_backend_buffer_t buf = bufs[p.buf_idx].get();
++        ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++        model_wswap_repoint(p.ctx, p.host.get(), buf);
++        auto * host_base = reinterpret_cast<uint8_t *>(ggml_backend_buffer_get_base(p.host.get()));
++        for (auto & [t, off] : p.tensors) {
++            if (t->view_src == nullptr) {
++                ggml_backend_tensor_set(t, host_base + off, 0, ggml_nbytes(t));
++            }
++        }
++        p.evicted = false;
++    }
++    LLAMA_LOG_INFO("draft cache: GPU alloc %.1f ms, repoint + H2D %.1f ms\n",
++                   (allocated-start)/1000.0, (ggml_time_us()-allocated)/1000.0);
++    return true;
++}
++
++size_t llama_model::weight_swap_size() const {
++    if (!pimpl->wswap_prepared) {
++        return 0;
++    }
++    size_t total = 0;
++    for (const auto & p : pimpl->wswap) {
++        total += p.size;
++    }
++    return total;
++}
++
+ size_t llama_model::lazy_size() const {
+     return pimpl->lazy_size;
+ }
+@@ -3236,7 +3409,8 @@ llama_memory_i * llama_model::create_memory_attn(const llama_memory_params & par
+                 layers.reuse,
+                 layers.share,
+                 params.type_k_swa,
+-                params.type_v_swa);
++                params.type_v_swa,
++                arch == LLM_ARCH_MUSE_GLIMMER && devices.size() == 1 ? params.kv_vram_floor : 0);
+     }
+ 
+     GGML_ASSERT(!hparams.is_swa_any());
+@@ -3830,6 +4004,22 @@ ggml_backend_dev_t llama_model_get_device(const struct llama_model * model, int
+     return model->devices[i].dev;
+ }
+ 
++bool llama_model_weights_swap_prepare(const struct llama_model * model) {
++    return const_cast<struct llama_model *>(model)->weight_swap_prepare();
++}
++
++bool llama_model_weights_swap_evict(const struct llama_model * model) {
++    return const_cast<struct llama_model *>(model)->weight_swap_evict();
++}
++
++bool llama_model_weights_swap_restore(const struct llama_model * model) {
++    return const_cast<struct llama_model *>(model)->weight_swap_restore();
++}
++
++size_t llama_model_weights_swap_size(const struct llama_model * model) {
++    return model->weight_swap_size();
++}
++
+ void llama_model_set_attn_rot(struct llama_model * model, bool value) {
+     model->attn_rot = value;
+ }
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 650e71d..82667f0 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1048,6 +1048,12 @@ struct llama_model {
+ 
+     std::map<ggml_backend_buffer_type_t, size_t> memory_breakdown() const;
+ 
++    // EXPERIMENTAL: runtime-evict/restore the model's unique GPU weight buffers (host copy held while evicted)
++    bool weight_swap_prepare();
++    bool weight_swap_evict();
++    bool weight_swap_restore();
++    size_t weight_swap_size() const;
++
+     // part of the host memory in memory_breakdown that is read on demand from the mapped file, whatever the load mode
+     size_t lazy_size() const;
+ 

@@ -1,0 +1,222 @@
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 33e625e..9c4942c 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -2720,12 +2720,19 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+         [](common_params & params) { params.mmproj_evict_draft = common_params::draft_swap_mode::off; }
+     ).set_examples({LLAMA_EXAMPLE_SERVER}));
+     add_opt(common_arg(
+-        {"--mmproj-draft-min-free"}, "MiB", "auto: free VRAM budget including safety margin (default: 3072 MiB)",
++        {"--mmproj-draft-min-free"}, "MiB", "auto: evict below this free VRAM threshold (default: 3072 MiB)",
+         [](common_params & params, int value) {
+             if (value <= 0 || value > 1048576) throw std::invalid_argument("invalid VRAM budget");
+             params.draft_swap_min_free_mib = value;
+         }
+     ).set_examples({LLAMA_EXAMPLE_SERVER}));
++    add_opt(common_arg(
++        {"--mmproj-media-min-free"}, "MiB", "auto: require at least this much free VRAM for media (default: 1920 MiB)",
++        [](common_params & params, int value) {
++            if (value <= 0 || value > 1048576) throw std::invalid_argument("invalid media VRAM floor");
++            params.draft_media_min_mib = value;
++        }
++    ).set_examples({LLAMA_EXAMPLE_SERVER}));
+     add_opt(common_arg(
+         // note: "-mmdev" must sort after "--rpc" in the preset map, else RPC devices are not registered yet
+         {"-mmdev", "--mmproj-device"}, "DEVICE",
+diff --git a/common/common.h b/common/common.h
+index f67d059..93d2358 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -667,6 +667,7 @@ struct common_params {
+     enum class draft_swap_mode { off, automatic, on };
+     draft_swap_mode mmproj_evict_draft = draft_swap_mode::automatic;
+     int32_t draft_swap_min_free_mib = 3072;
++    int32_t draft_media_min_mib = 1920;
+     uint32_t kv_vram_floor = 0;
+     ggml_backend_dev_t mmproj_device = nullptr; // GPU device to use for multimodal model
+     bool no_mmproj = false;                     // explicitly disable multimodal model
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 073dd09..b083403 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -5633,6 +5633,11 @@ void llama_glimmer_kv_trim(llama_context * ctx, uint32_t prompt_rows, uint32_t u
+     if (mem) mem->get_base()->trim_for_prompt(prompt_rows, uncached_rows);
+ }
+ 
++bool llama_glimmer_kv_growth_failed(llama_context * ctx) {
++    auto * mem = dynamic_cast<llama_kv_cache_iswa *>(llama_get_memory(ctx));
++    return mem && mem->get_base()->growth_failed();
++}
++
+ void llama_memory_clear(llama_memory_t mem, bool data) {
+     if (!mem) {
+         return;
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+index bc24b91..aef1b09 100644
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -157,6 +157,7 @@ LLAMA_API bool llama_model_weights_swap_restore(const struct llama_model * model
+ LLAMA_API size_t llama_model_weights_swap_size(const struct llama_model * model);
+ 
+ LLAMA_API void llama_glimmer_kv_trim(struct llama_context * ctx, uint32_t prompt_rows, uint32_t uncached_rows);
++LLAMA_API bool llama_glimmer_kv_growth_failed(struct llama_context * ctx);
+ 
+ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_context * ctx);
+ 
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 9bdb4fa..3ecae2c 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -342,8 +342,9 @@ llama_kv_cache::llama_kv_cache(
+                 ctxs_bufs.bufs.emplace_back(std::move(ctx), std::move(buf));
+                 resize_kv = resize;
+                 elastic_floor = elastic_rows = kv_floor;
+-                LLAMA_LOG_WARN("elastic KV: active, %zu tensors, floor=%u capacity=%u step=32768\n",
+-                               tensors.size(), kv_floor, kv_size);
++                LLAMA_LOG_WARN("elastic KV: active, %zu tensors, floor=%u capacity=%u step=32768 logical=%.2f MiB reserved=%.2f MiB\n",
++                               tensors.size(), kv_floor, kv_size, tensors.size()*ggml_nbytes(tensors.front())/1048576.0,
++                               tensors.size()*stride/1048576.0);
+                 continue;
+             }
+         }
+@@ -504,6 +505,7 @@ bool llama_kv_cache::ensure_rows(uint32_t rows) {
+     while (current < target) {
+         const uint32_t next = std::min(target, GGML_PAD(current + 1, elastic_step));
+         if (!resize_kv(buf, next, false)) {
++            elastic_growth_failed = true;
+             if (current > elastic_rows) GGML_ASSERT(resize_kv(buf, elastic_rows, true));
+             LLAMA_LOG_ERROR("elastic KV: cannot extend from %u to %u rows\n", elastic_rows, target);
+             return false;
+@@ -948,6 +950,7 @@ llama_memory_context_ptr llama_kv_cache::init_update(llama_context * lctx, bool
+ }
+ 
+ llama_kv_cache::slot_info_vec_t llama_kv_cache::prepare(const std::vector<llama_ubatch> & ubatches) {
++    elastic_growth_failed = false;
+     llama_kv_cache::slot_info_vec_t res;
+     // Both the single-ubatch fast path and look-ahead must cover every
+     // physical tree slot and the padded prefix read by attention.
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
+index 321f954..71ced73 100644
+--- a/src/llama-kv-cache.h
++++ b/src/llama-kv-cache.h
+@@ -276,6 +276,7 @@ public:
+     bool has_cell_ext() const;
+ 
+     void trim_for_prompt(uint32_t prompt_rows, uint32_t uncached_rows);
++    bool growth_failed() const { return elastic_growth_failed; }
+ 
+     // for every token of the ubatch, the ids of the n tokens that precede it in its sequence
+     // example for M-RoPE image case: tokens A B X X X C, where X is a 3-token image at pos 2 spanning positions 2..4:
+@@ -352,6 +353,7 @@ private:
+     resize_fn resize_kv = nullptr;
+     uint32_t elastic_floor = 0;
+     uint32_t elastic_rows = 0;
++    bool elastic_growth_failed = false;
+     static constexpr uint32_t elastic_step = 32768;
+     bool ensure_rows(uint32_t rows);
+     void trim_empty();
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 87c3b43..cb5b512 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2714,6 +2714,9 @@ bool llama_model::no_host() const {
+ 
+ std::map<ggml_backend_buffer_type_t, size_t> llama_model::memory_breakdown() const {
+     std::map<ggml_backend_buffer_type_t, size_t> ret;
++    for (const auto & part : pimpl->wswap) {
++        if (part.host) ret[ggml_backend_cpu_buffer_type()] += part.size;
++    }
+     for (const auto & [ctx, bufs] : pimpl->ctxs_bufs) {
+         if (no_alloc()) {
+             GGML_ASSERT(bufs.size() == 1);
+@@ -2830,7 +2833,8 @@ bool llama_model::weight_swap_evict() {
+             }
+         }
+         for (size_t i = 0; i < cache.size(); ++i) pimpl->wswap[i].host = std::move(cache[i]);
+-        LLAMA_LOG_INFO("draft cache: snapshot ready in %.1f ms\n", (ggml_time_us()-start)/1000.0);
++        LLAMA_LOG_INFO("draft cache: snapshot ready in %.1f ms, resident host %.2f MiB\n",
++                       (ggml_time_us()-start)/1000.0, weight_swap_size()/1048576.0);
+     }
+     for (auto & p : pimpl->wswap) {
+         if (p.evicted) continue;
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index d6a626c..c1c868f 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -376,6 +376,7 @@ struct server_slot {
+     bool mmproj_vram_swap = false; // params_base.mmproj_vram_swap, release the text compute buffers before encoding
+     common_params::draft_swap_mode draft_swap = common_params::draft_swap_mode::off;
+     size_t draft_budget = 0;
++    size_t media_floor = 0;
+     mtmd::batch_ptr mbatch = nullptr;
+ 
+     struct tts_ctx {
+@@ -1109,18 +1110,22 @@ struct dft_swap_guard_t {
+         size_t avail = 0, total = 0;
+         ggml_backend_dev_memory(dev, &avail, &total);
+         const bool automatic = slot.draft_swap == mode::automatic;
+-        const bool keep = automatic && avail >= slot.draft_budget;
++        const bool keep = automatic && avail >= std::max(slot.draft_budget, slot.media_floor);
+         LOG_INF("mmproj-evict-draft: mode=%s free=%zu MiB budget=%zu MiB decision=%s\n",
+                 automatic ? "auto" : "on", avail >> 20, slot.draft_budget >> 20, keep ? "keep" : "evict");
+         if (keep) return true;
+         const auto start = ggml_time_us();
+-        if (!llama_model_weights_swap_evict(draft)) return false;
++        if (!llama_model_weights_swap_evict(draft)) {
++            LOG_ERR("mmproj-evict-draft: cannot stage draft in host memory; refusing media batch\n");
++            return false;
++        }
+         model = draft;
+         LOG_INF("mmproj-evict-draft: evicted draft weights (%.1f MiB) in %.1f ms\n",
+                 llama_model_weights_swap_size(model)/1048576.0, (ggml_time_us()-start)/1000.0);
+         ggml_backend_dev_memory(dev, &avail, &total);
+-        if (automatic && avail < slot.draft_budget) {
+-            LOG_ERR("mmproj-evict-draft: only %zu MiB after eviction; rejecting media batch\n", avail >> 20);
++        if (automatic && avail < slot.media_floor) {
++            LOG_ERR("mmproj-evict-draft: free after eviction %zu MiB, need %zu MiB; refusing media batch\n",
++                    avail >> 20, slot.media_floor >> 20);
+             return false;
+         }
+         return true;
+@@ -1907,8 +1912,13 @@ private:
+         using swap_mode = common_params::draft_swap_mode;
+         auto draft_swap = swap_mode::off;
+         if (has_mmproj && has_draft && params_base.mmproj_evict_draft != swap_mode::off) {
++            char target_arch[64] = {}, draft_arch[64] = {};
+             if (model_dft && ctx_dft && mparams.vram_swap && params_base.n_parallel == 1 &&
++                llama_model_meta_val_str(model_tgt, "general.architecture", target_arch, sizeof(target_arch)) > 0 &&
++                llama_model_meta_val_str(model_dft, "general.architecture", draft_arch, sizeof(draft_arch)) > 0 &&
++                !strcmp(target_arch, "muse-glimmer") && !strcmp(draft_arch, "dflash") &&
+                 llama_model_n_devices(model_dft) == 1 && llama_model_n_devices(model_tgt) == 1 &&
++                !strncmp(ggml_backend_dev_name(llama_model_get_device(model_dft, 0)), "CUDA", 4) &&
+                 llama_model_get_device(model_tgt, 0) == llama_model_get_device(model_dft, 0) &&
+                 (!mparams.device || mparams.device == llama_model_get_device(model_dft, 0)) &&
+                 llama_model_weights_swap_prepare(model_dft)) {
+@@ -1916,7 +1926,7 @@ private:
+                 SRV_INF("mmproj-evict-draft: draft weight swap armed (%.1f MiB), mode=%s\n",
+                         llama_model_weights_swap_size(model_dft)/1048576.0, draft_swap == swap_mode::on ? "on" : "auto");
+             } else {
+-                SRV_WRN("%s\n", "draft eviction disabled: requires a live GPU draft, one slot and one shared GPU");
++                SRV_WRN("%s\n", "draft eviction disabled: requires Muse Glimmer, DFlash, one slot and one shared CUDA GPU");
+                 if (params_base.mmproj_evict_draft == swap_mode::on) return false;
+             }
+         }
+@@ -1992,6 +2002,7 @@ private:
+             slot.mmproj_vram_swap       = mparams.vram_swap;
+             slot.draft_swap             = draft_swap;
+             slot.draft_budget           = size_t(params_base.draft_swap_min_free_mib) << 20;
++            slot.media_floor            = size_t(params_base.draft_media_min_mib) << 20;
+             slot.prompt.tokens.has_mtmd = mctx != nullptr;
+ 
+             if (has_cap_tts()) {
+@@ -5705,7 +5716,9 @@ private:
+             {
+                 std::string err;
+ 
+-                if (n_batch == 1 && ret == 1) {
++                if (ret == 1 && params_base.kv_vram_floor && llama_glimmer_kv_growth_failed(ctx_tgt)) {
++                    err = "Elastic KV could not map more GPU memory. Free VRAM or shorten the request.";
++                } else if (n_batch == 1 && ret == 1) {
+                     // TODO: try to terminate only the largest active slot/sequence and continue with the rest
+                     //       need to remove the tokens from the current batch too
+                     err = "Context size has been exceeded.";
