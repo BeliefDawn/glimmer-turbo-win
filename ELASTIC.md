@@ -28,7 +28,7 @@ $env:SPEC_TREE_SFX = '1'
 & .\llama.cpp\build\bin\llama-server.exe `
   -m $env:GLIMMER_MODEL -md $env:GLIMMER_DRAFT --mmproj $env:GLIMMER_MMPROJ `
   --device CUDA0 --device-draft CUDA0 -ngl 999 -ngld 999 --spec-type draft-dflash --spec-draft-n-max 15 `
-  -c 524288 -np 1 -b 256 -ub 256 --fit off --flash-attn on --jinja `
+  -c 524288 -np 1 -b 512 -ub 512 --prefill-batch-size 512 --fit off --flash-attn on --jinja `
   --cache-type-k q8_0 --cache-type-v q8_0 --cache-type-k-swa q8_0 --cache-type-v-swa q8_0 `
   --kv-vram-dynamic auto --mmproj-vram-swap --mmproj-evict-draft auto --image-max-tokens 1024 `
   --reasoning-budget 128 --cache-ram 4096 --timeout 5400 -lv 4 `
@@ -44,6 +44,8 @@ uv run --no-project scripts/elastic_probe.py --port 8099 --mode window
 ```
 
 ## Controls
+
+The Windows launcher defaults W8A8 prefill to off across presets. With `-Mode 512k`, batch, microbatch and prefill limit default to 512. Set `LLAMA_ARG_BATCH=256` for more VRAM headroom near the context limit. Batch 512 has not been validated at a nearly full window. An explicit `GLIMMER_PREFILL_W8A8_MIN_M` wins. The standalone server and Linux launcher retain their own defaults.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -68,7 +70,7 @@ The Windows build applies ten upstream v0.7.4 patches first, then the four files
 
 ### v0.7.4-based Windows build
 
-43 repository tests and the hygiene check passed. The 512K-configured, single-slot API passed the prefix trim, disk restore, regrowth and five-image guard test at batch 256 (3400 MiB eviction threshold). This build was not rerun to a full 512K input. The embedded UI download checksum request failed during compilation; only API behavior was validated.
+43 repository tests and the hygiene check passed. The 512K-configured, single-slot API passed the prefix trim, disk restore, regrowth and five-image guard test at batch 256 (3400 MiB eviction threshold). This build was not rerun to a full 512K input. The UI build fell back from `b0` to `latest`, verified the archive and embedded 301 assets. Only API behavior was validated.
 
 RTX 3080 20 GiB, same INT4 model and Q8 caches as above. Set `-b`, `-ub` and `--prefill-batch-size` together. W8 column is `GLIMMER_PREFILL_W8A8_MIN_M` (384 MiB budget). Each text cell is the median of three uncached requests after warmup. Rates are prompt tokens/s; wall time includes generation. No separate first-token measurement. Free VRAM was sampled after 4269-token requests, not at peak allocation. Vision is one five-image request per configuration.
 

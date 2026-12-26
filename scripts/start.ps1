@@ -19,7 +19,7 @@
                -ot "token_embd.weight=CPU", reduced pinned host/cache footprint and
                --image-max-tokens 1024 for >=1.5 GiB WDDM headroom (ISTA GSQ-RCO IQ3_XXS)
     512k     - 524,288 ctx, -np 1, global q8_0/q8_0 + SWA q8_0/q8_0,
-               SPEC_TREE_N=32 (max single-stream q8_0 global KV)
+               SPEC_TREE_N=32, batch/ubatch/prefill 512 by default
     batch64  - 262,144 ctx, -np 64 -kvu, global q4_1/q4_1 + SWA q8_0/q8_0,
                draft-n-parallel 4, spec-busy-max 2, SPEC_TREE_N=16
     batch128 - 524,288 ctx, -np 128 -kvu, global q4_1/q4_1 + SWA q4_1/q4_1,
@@ -194,7 +194,7 @@ $env:GLIMMER_S1_ATTN = if ($env:GLIMMER_S1_ATTN) { $env:GLIMMER_S1_ATTN } else {
 $env:GLIMMER_CASCADE_ATTN = if ($env:GLIMMER_CASCADE_ATTN) { $env:GLIMMER_CASCADE_ATTN } else { '1' }
 $env:GLIMMER_W16_DBUF = if ($env:GLIMMER_W16_DBUF) { $env:GLIMMER_W16_DBUF } else { '0' }
 $env:GLIMMER_W16_TARGET82 = if ($env:GLIMMER_W16_TARGET82) { $env:GLIMMER_W16_TARGET82 } else { '1' }
-$env:GLIMMER_PREFILL_W8A8_MIN_M = if ($env:GLIMMER_PREFILL_W8A8_MIN_M) { $env:GLIMMER_PREFILL_W8A8_MIN_M } else { '768' }
+$env:GLIMMER_PREFILL_W8A8_MIN_M = if ($env:GLIMMER_PREFILL_W8A8_MIN_M) { $env:GLIMMER_PREFILL_W8A8_MIN_M } else { '0' }
 $env:GLIMMER_PREFILL_W8A8_BUDGET_MB = if ($env:GLIMMER_PREFILL_W8A8_BUDGET_MB) { $env:GLIMMER_PREFILL_W8A8_BUDGET_MB } else { [string]$preset.W8a8BudgetMb }
 $env:GLIMMER_W8A8_PAIR_DEQUANT = if ($env:GLIMMER_W8A8_PAIR_DEQUANT) { $env:GLIMMER_W8A8_PAIR_DEQUANT } else { '1' }
 $env:GLIMMER_W8A8_FUSE_DOWN = if ($env:GLIMMER_W8A8_FUSE_DOWN) { $env:GLIMMER_W8A8_FUSE_DOWN } else { '1' }
@@ -208,7 +208,8 @@ if ($preset.TreeN) {
 }
 $env:SPEC_TREE_GROW = if ($env:SPEC_TREE_GROW) { $env:SPEC_TREE_GROW } else { '0.01,0.5,0.8' }
 $env:SPEC_TREE_SFX = if ($env:SPEC_TREE_SFX) { $env:SPEC_TREE_SFX } else { '1' }
-$env:LLAMA_ARG_BATCH = if ($env:LLAMA_ARG_BATCH) { $env:LLAMA_ARG_BATCH } else { '2048' }
+$batch = if ($env:LLAMA_ARG_BATCH) { $env:LLAMA_ARG_BATCH } elseif ($Mode -eq '512k') { '512' } else { '2048' }
+if ($Mode -eq '512k') { $preset.PrefillBatch = $batch }
 $env:PATH = "$Bin;$env:PATH"
 
 if (-not $CurrentDate) { $CurrentDate = (Get-Date).ToString('yyyy-MM-dd') }
@@ -224,7 +225,7 @@ $env:LLAMA_ARG_CHAT_TEMPLATE_KWARGS = $templateKwargs
 $serverArgs = @(
     '-m', $Target,
     '-ngl', '999', '-fa', 'on', '-np', "$Np", '-c', "$Ctx",
-    '-b', "$($env:LLAMA_ARG_BATCH)", '-ub', "$($env:LLAMA_ARG_BATCH)",
+    '-b', "$batch", '-ub', "$batch",
     '-ctk', $ctk, '-ctv', $ctv,
     '--cache-type-k-swa', $ctks, '--cache-type-v-swa', $ctvs,
     '--cache-ram', "$($preset.CacheRam)", '-t', '4', '--poll', '0'
