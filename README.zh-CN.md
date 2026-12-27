@@ -1,6 +1,6 @@
 # Glimmer Turbo Win：弹性显存实验分支
 
-基于 [ApatheticMioz/glimmer-turbo-win v0.8.0](https://github.com/ApatheticMioz/glimmer-turbo-win/tree/v0.8.0)。面向 Windows、单张 CUDA 显卡、单 slot 的 Muse Glimmer 1.5 30B INT4 + DFlash-2。此分支仅提供源码补丁，上游发布的二进制不含这些改动。
+基于 [ApatheticMioz/glimmer-turbo-win v0.8.1](https://github.com/ApatheticMioz/glimmer-turbo-win/tree/v0.8.1)。面向 Windows、单张 CUDA 显卡、单 slot 的 Muse Glimmer 1.5 30B INT4 + DFlash-2。此分支仅提供源码补丁，上游发布的二进制不含这些改动。
 
 ## 构建和使用
 
@@ -20,7 +20,7 @@
 
 首次换出保留约 1.64 GiB 的只读草稿权重主存副本，另需保留 12 GiB 可用物理内存。后续换出不再重复从 GPU 复制权重。恢复时仍需主机到 GPU 的传输。权重变化后应重新加载模型。
 
-## v0.8.0 可选实验
+## v0.8.1 可选实验
 
 上游 DFlash 自适应控制器生效时，Elastic 单流树预算调整自动停用。
 

@@ -1,4 +1,4 @@
-# Apply to the pinned v0.8.0 tree after its fifteen original patches.
+# Apply to the pinned v0.8.1 tree after its fifteen original patches.
 param([Parameter(Mandatory)][string]$Source)
 $ErrorActionPreference = 'Stop'
 $patches = [ordered]@{
@@ -31,6 +31,6 @@ if (Test-Path -LiteralPath $stamp) {
 }
 foreach ($file in $files) {
     & git -C $Source apply --whitespace=error $file
-    if ($LASTEXITCODE) { throw "Failed to apply $file. Use a fresh v0.8.0 tree." }
+    if ($LASTEXITCODE) { throw "Failed to apply $file. Use a fresh v0.8.1 tree." }
 }
 Set-Content -LiteralPath $stamp -Value $signature -Encoding ASCII
