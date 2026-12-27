@@ -1,12 +1,12 @@
-# Apply to the pinned v0.7.5 tree after its twelve original patches.
+# Apply to the pinned v0.8.0 tree after its fifteen original patches.
 param([Parameter(Mandatory)][string]$Source)
 $ErrorActionPreference = 'Stop'
 $patches = [ordered]@{
     'elastic-08-cuda-vmm.patch' = 'AB25050AB64B7F7964D4476E4DFD6148385CAD9B649ECD33B0237E83EF12C9F1'
     'elastic-09-kv-and-draft-storage.patch' = '4E0130D2AF5834BBCAB9057A0BB683CA9E23B737B2A79314E4800E1D910EF45B'
-    'elastic-10-server-policy.patch' = '911EF4476B90BB71ACC020F9EA6C2713256E3477CBD9C6E2268030BCDF3A571F'
+    'elastic-10-server-policy.patch' = '632DFEAC4B0ECDCCA1183CF9821850C8372A1AFFFAEFDDEC54A4217A2460B6F1'
     'elastic-11-admission-and-accounting.patch' = '956CDE23E7B2CF3D9BF97C25685D9613D9C6DAA9EAE5C8F5EA760B268B8A7829'
-    'elastic-12-solo.patch' = '1731756ABA5993FD26E7471D2B9A514147ECA85E3553481D608AB3892D539CD9'
+    'elastic-12-solo.patch' = '563D2043FB3968B6F740C7EA85D618DCF3A91C3507CE7256A036EAF0248E39B2'
     'elastic-13-vision.patch' = '9C527B442EA624877E93B6260BB076F8D58AB8C53340FCAA702D696077BC9993'
 }
 if (!(Test-Path -LiteralPath (Join-Path $Source '.git'))) { throw 'Expected a standalone source worktree' }
@@ -31,6 +31,6 @@ if (Test-Path -LiteralPath $stamp) {
 }
 foreach ($file in $files) {
     & git -C $Source apply --whitespace=error $file
-    if ($LASTEXITCODE) { throw "Failed to apply $file. Use a fresh v0.7.5 tree." }
+    if ($LASTEXITCODE) { throw "Failed to apply $file. Use a fresh v0.8.0 tree." }
 }
 Set-Content -LiteralPath $stamp -Value $signature -Encoding ASCII

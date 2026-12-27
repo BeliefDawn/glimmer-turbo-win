@@ -177,7 +177,7 @@ index 9c5be6a..d6a626c 100644
                  SRV_ERR("%s", "mmproj-vram-swap cannot be combined with --no-mmproj-offload or --mmproj-device none (zero-fallback)\n");
                  return false;
 @@ -1858,6 +1904,22 @@ private:
-             model_dft = nullptr;
+                     slots.size(), ctx_dft != nullptr, getenv("GLIMMER_HIDRAFT") ? getenv("GLIMMER_HIDRAFT") : "(auto)");
          }
  
 +        using swap_mode = common_params::draft_swap_mode;

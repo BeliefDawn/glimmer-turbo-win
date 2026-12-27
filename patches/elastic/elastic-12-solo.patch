@@ -29,19 +29,19 @@ index 3d65eb2..ae84768 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -440,6 +440,7 @@ struct server_slot {
-             }
-         }
-     } spec_adapt;
+     common_prompt_checkpoint spec_ckpt;
+     adaptive_dflash    adaptive;
+     adaptive_uniform_k spec_adapt;
 +    bool solo_adapt = false;
-     bool spec_dft_prompt_skipped = false; // a prompt batch was skipped, no draft until the next prompt
-     std::mt19937 spec_synth_rng;
- 
+     bool spec_is_replay = false;
+     bool spec_draft_this_round = false;
+     bool spec_dft_synced = false;        // ctx_dft holds the full prompt and decode state of this sequence
 @@ -2729,6 +2730,9 @@ private:
          slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
  
          slot.spec_adapt = {};
 +        const char * solo = getenv("GLIMMER_SPEC_SOLO_ADAPT");
-+        slot.solo_adapt = params_base.n_parallel == 1 && solo && strcmp(solo, "1") == 0 &&
++        slot.solo_adapt = !adaptive_active && params_base.n_parallel == 1 && solo && strcmp(solo, "1") == 0 &&
 +            common_draft_tree_n() == 32 && slot.ctx_dft && spec_suffix_v5_enabled();
          slot.task = std::make_unique<const server_task>(std::move(task));
  
@@ -67,8 +67,8 @@ index 3d65eb2..ae84768 100644
              };
  
              slot.spec_draft_this_round = true;
--            slot.spec_adapt.track = adapt;
-+            slot.spec_adapt.track = adapt || (solo && use_tree);
+-            slot.spec_adapt.track = adapt_k;
++            slot.spec_adapt.track = adapt_k || (solo && use_tree);
              drafting.push_back(&slot);
          });
  

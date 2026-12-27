@@ -58,7 +58,7 @@ Auto keeps the draft only above or at both thresholds. `on` bypasses the media f
 
 ## Memory and safety
 
-The Windows build applies twelve upstream v0.7.5 patches first, then six files in `patches/elastic/` in order. Elastic 08 provides fixed-address CUDA VMM buffers. Elastic 09 connects the model and KV lifecycle. Elastic 10 adds server controls while preserving the upstream GPU-only projector guard. Elastic 11 splits admission thresholds and adds diagnostics. The Linux build skips these patches.
+The Windows build applies fifteen upstream v0.8.0 patches first, then six files in `patches/elastic/` in order. Elastic 08 provides fixed-address CUDA VMM buffers. Elastic 09 connects the model and KV lifecycle. Elastic 10 adds server controls while preserving the upstream GPU-only projector guard. Elastic 11 splits admission thresholds and adds diagnostics. The Linux build skips these patches.
 
 Elastic 12: `GLIMMER_SPEC_SOLO_ADAPT=1` opts into single-slot DFlash tree adaptation with `SPEC_TREE_N=32` and suffix V5. Over 16 eligible verification rounds, at most 20 accepted draft tokens selects 16 nodes and a suffix cap of 15. At least 26 restores the original budget. Replay rounds are excluded. The upstream multi-slot control is independent. Compare performance on your workload before enabling.
 
@@ -71,6 +71,12 @@ Elastic 13: set `GLIMMER_VISION_CACHE` to a private writable directory to reuse 
 * GPU growth can fail under contention. A failed decode may clear the slot. If the draft cannot be restored the process aborts to avoid decoding from a partially restored model. There is no automatic restart in this patch. Do not rely on this branch for unattended service.
 
 ## Measurement notes
+
+### v0.8.0 experiments
+
+When the upstream DFlash controller is active, it takes priority over the optional Elastic solo tree controller.
+
+The 512K single-GPU and 1M dual-GPU smoke tests used Q8 KV, HiDraft and fixed drafting. Both retrieved an early identifier on prefix reuse and described the shapes and colors in 1024- and 2048-square images. Each text run processed 16,416 new tokens and generated 512. This does not establish near-capacity stability or a speedup.
 
 ### v0.7.5 experiments
 

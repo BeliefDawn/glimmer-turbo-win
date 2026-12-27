@@ -26,14 +26,17 @@ EXPECTED = {
     "patches/glimmer-v070-srpf-sched.patch": "ae1632c6cf2e71834906247c84a051a2b779e6b66357e1f28ff4e1114c9437a2",
     "patches/glimmer-v073-swa-donor-guard.patch": "acc27763b9c6775a07ac51d3d347f98c65eab4b01973be639a560035b5e94a67",
     "patches/glimmer-cache-prefix.patch": "250755280aec70b16ac79e429a9ae4e35bc6f56b9241b85e1b1008eaa34c98b8",
-    "patches/glimmer-adaptive-k.patch": "4fec9dcbf69eed2efd0ee39c891d031b6ad363ee1448d25c43c70c878c9578e6",
+    "patches/glimmer-v080-kv-rows-f16.patch": "f660c28443f39f9e7a9f03990159b64fe6599e1f6d465ee802ae13fd7121306e",
+    "patches/glimmer-v080-mmq-requant-q8.patch": "654c03ee51548fc397654e18229d50828dd17bb86e5a385a3086c773a53fabb1",
+    "patches/glimmer-v080-dflash-sched-fix.patch": "5b3d9d3dba7ad10e2acf9d12f89462af13396f79c7e01be05851dcb68965b43a",
+    "patches/glimmer-v080-spec-adapt.patch": "67894e00c833e4abe97bd338ac1d3833a63ab7f22c4cce661a17fe8240091821",
 }
 EXPECTED_RELEASE = {
-    "release": "v0.7.4",
-    "asset": "glimmer-turbo-win-cu131-sm86.zip",
-    "local_file": "glimmer-turbo-win-cu131-sm86-v0.7.4.zip",
-    "bytes": 65564224,
-    "sha256": "239d55ed2c4648f27624c3715763d8a093a730de341c348483a43389531c7101",
+    "release": "v0.8.0",
+    "asset": "glimmer-turbo-win-v0.8.0-cu131-sm86.zip",
+    "local_file": "glimmer-turbo-win-v0.8.0-cu131-sm86.zip",
+    "bytes": 469430906,
+    "sha256": "b1096e344376b1142e35ae99e9351f12bc00f2641a74d5de998559eb6c5c5010",
 }
 EXPECTED_BINARIES = {
     "ggml-base.dll": (748544, "c175a0757f7dc7a671d11102d89bf54e2d3b6dae5c3e06793675bfc3a00923f5"),
