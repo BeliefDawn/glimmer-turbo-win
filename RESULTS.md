@@ -1,4 +1,4 @@
-# Measured Results — RTX 3090 24 GB, Windows 11 Native (v0.6.0 + Historical Archive)
+# Measured Results - RTX 3090 24 GB, Windows 11 Native (v0.8.1 + Historical Archive)
 
 **Test box:** NVIDIA RTX 3090 24 GB (`sm_86`, driver 616.92 / CUDA UMD 13.4, CUDA Toolkit 13.1,
 MSVC 19.44), AMD Ryzen 7 7700 (8C/16T), 31.1 GiB usable RAM, Windows 11. All native Windows speed
@@ -6,6 +6,11 @@ and VRAM runs used a custom MSI Afterburner profile capped at **262.50 W** (`75%
 undervolt curve, `+250 MHz` memory, fan curve), unless explicitly marked stock 350 W. Exact
 unquantized `f16/f16` KV KLD and paired single-binary GPQA-100 runs executed on a **Colab A100 40 GB
 Linux VM** and are strictly separated below.
+
+## v0.8.1 (Windows 11 RTX 3090, `262.50 W`, CI-attested 15-patch hotfix)
+
+**Release assets:** slim `glimmer-turbo-win-v0.8.1-cu131-sm86.zip` (`65,488,767 B`, SHA-256 `8b08b1d81f23e692f59830eff21d3c540e6f224108086b2a86280b6d23371765`) plus optional `cuda131-runtime-dlls-win-x64.zip` (`403,887,915 B`, SHA-256 `3dd338d8beca1ab87cbe659363442623f2e56b436f0cfdee7677a18478672d33`, shared Glimmer Forge runtime pack), GitHub Actions `windows-2022` with `actions/attest-build-provenance@v4`.
+**Key changes:** Build with `-DLLAMA_OPENSSL=OFF` so prebuilt binaries no longer link `libssl-3-x64.dll`/`libcrypto-3-x64.dll` (issue #14); split `llama.cpp` binaries from the reusable CUDA 13.1 runtime pack to match Glimmer Forge; add PE import verification in the release workflow. Runtime binaries otherwise match the `v0.8.0` 15-patch chain.
 
 ## v0.8.0 (Windows 11 RTX 3090, `262.50 W`, CI-attested 15-patch release)
 
