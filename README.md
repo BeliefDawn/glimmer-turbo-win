@@ -1,10 +1,20 @@
-> **Elastic VRAM alpha (fork)** · [中文](README.zh-CN.md) · [Benchmarks and limitations](ELASTIC.md)
->
-> This branch extends [ApatheticMioz/glimmer-turbo-win v0.8.1](https://github.com/ApatheticMioz/glimmer-turbo-win/tree/v0.8.1).
-> It adds on-demand CUDA mappings for global Q8 KV, partial reclamation after prefix changes and optional DFlash eviction for vision.
-> **Build from source** with `pwsh -File scripts/build.ps1 -Arch 86` in a fresh checkout. The upstream release links, hashes, presets and benchmarks below refer to the original distribution. Those binaries do not contain these changes.
->
-> For the tested configuration and the standalone loopback probe, follow [the Elastic setup](ELASTIC.md#build-and-run). The full logical window is not a guarantee of available physical VRAM. Test on an isolated GPU before serving real traffic.
+# Elastic VRAM: long context, vision and DFlash-2 on one GPU
+
+[中文](README.zh-CN.md) · [Build and run](ELASTIC.md#build-and-run) · [Benchmarks and limitations](ELASTIC.md)
+
+**Keep a long conversation open, add images, then resume accelerated generation.** This experimental fork combines dynamic KV allocation with vision tower and draft weight swapping. We tested Muse Glimmer 1.5 30B INT4 with a 512K context and Q8 KV on one RTX 3080 20 GiB.
+
+| Phase | How the GPU memory is used |
+|---|---|
+| Long text | `--kv-vram-dynamic auto` grows the global Q8 KV cache on demand and can reclaim unused pages when the retained prefix shrinks. |
+| Image input | `--mmproj-vram-swap` loads the vision tower for image encoding. If free VRAM is low, `--mmproj-evict-draft auto` temporarily moves DFlash-2 weights out of VRAM to make room. |
+| Text generation | After encoding, the vision tower releases its VRAM. Any evicted draft weights are restored so DFlash-2 can resume speculative decoding in the same conversation. |
+
+Swapping adds latency. The 512K window is a tested single-slot configuration; available VRAM still limits the context and image batches that fit.
+
+**Build from source** with `pwsh -File scripts/build.ps1 -Arch 86` in a fresh `elastic-vram` checkout. This branch extends [ApatheticMioz/glimmer-turbo-win v0.8.1](https://github.com/ApatheticMioz/glimmer-turbo-win/tree/v0.8.1). The release binaries and benchmarks below are upstream's; those binaries do not include Elastic VRAM.
+
+---
 
 <div align="center">
 
