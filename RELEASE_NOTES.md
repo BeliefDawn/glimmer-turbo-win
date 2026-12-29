@@ -1,6 +1,75 @@
+# glimmer-turbo-win v0.8.3 Release Notes
+
+Opt-in feature release on pinned `llama.cpp` (`e922afc6`) expanding the audited patch chain from 15 to **17 patches** with two community contributions by `@lucasezer`: register-only direct INT8 packing in the W8A8 prefill dequant ([PR #16](https://github.com/ApatheticMioz/glimmer-turbo-win/pull/16), default off) and configurable prompt limits for the V5 suffix drafter ([PR #15](https://github.com/ApatheticMioz/glimmer-turbo-win/pull/15), preserving 32,768 defaults).
+
+**Release assets:** slim `glimmer-turbo-win-v0.8.3-cu131-sm86.zip` (`65,494,745 B`, SHA-256 `ca37a412dd337d2f89ce5bd48168e40a50212f90f2cc42e328647978d9b18460`), optional `cuda131-runtime-dlls-win-x64.zip` (`403,887,915 B`, SHA-256 `3dd338d8beca1ab87cbe659363442623f2e56b436f0cfdee7677a18478672d33`, byte-identical to `v0.8.1`, `v0.8.2`, and the Glimmer Forge CUDA 13.1 runtime pack), and `SHA256SUMS.txt` (`207 B`, SHA-256 `5d1aca39682d98a50199e524d6cb523443b97cfc6ec562b31f2c14ec0e1a0e15`), built from `ca6bce712dad37489e54b6c21695b72fe065d692` by GitHub Actions release run [`52408968149`](https://github.com/ApatheticMioz/glimmer-turbo-win/actions/runs/52408968149) with `actions/attest-build-provenance@v4`.
+
+## Highlights
+
+- **Direct INT8 W8A8 Prefill Packing (`patches/glimmer-w8a8-direct-pack.patch`, patch #16, [PR #16](https://github.com/ApatheticMioz/glimmer-turbo-win/pull/16) by `@lucasezer`):**
+  - Opt-in `GLIMMER_W8A8_DIRECT_PACK=1` (default `0` / off) packs INT8 weights in registers via `__byte_perm` + `__shfl_xor_sync` and writes straight to `W_i8` with `uint2` stores for full 2,048-token batches (`nu_use` in `{16, 26, 39}`), reducing shuffles from 96 to 16 per warp/unit and removing the final shared-memory pass.
+  - Byte-identical vs. `w32smem` across all 256 positions (verified by CPU proof `test_w8a8_direct_pack_transpose_proof` in `tests/test_repo_patches.py`).
+  - Contributor benchmarked on RTX 3090, Windows 11, CUDA 12.8; CI builds with CUDA 13.1 (`ptxas` register/spill profile under CUDA 13.1 has not been separately measured — flag stays default-off).
+  - SHA-256: `7b5ebf4006e649613041bd805d6edbd982071231a0aff796e8bf17a069d4da3b`.
+  - Updated locked `ggml/src/ggml-cuda/glimmer-prefill-w8a8.cu` SHA-256 to `2845cdbbd42b79de778bc783d8a5a6f9d29f79a1ee86586a1f8913afc6faab5e`.
+- **Configurable V5 Suffix Drafter Prompt Limits (`patches/glimmer-sfx-long-prompt.patch`, patch #17, [PR #15](https://github.com/ApatheticMioz/glimmer-turbo-win/pull/15) by `@lucasezer`):**
+  - Adds `GLIMMER_SPEC_SFX_MAX` and `GLIMMER_SPEC_SFX_WIDE_MAX` (both default to `32768` and are cached on first read at startup; default behavior is unchanged).
+  - Hardened with strict `std::strtoll()` parsing (`<cerrno>`, `errno == 0 && end != e && *end == '\0' && v > 0`), `spec_suffix_v5_max_wide()` clamped `<= spec_suffix_v5_max_prompt()`, updated stale `32768` comments in `common/spec-suffix-v5.h`, `common/speculative.cpp`, and `tools/server/server-context.cpp`, and `test_sfx_long_prompt_patch_scope`.
+  - Contributor reported a 37K rename edit improving from `555` to `800 tok/s` (`+44%`) with both set to `1048576` on RTX 3090 / CUDA 12.8 (single stream, file at prompt tail; multi-slot and early-file placement not tested).
+  - SHA-256: `eeb5c75d78980d2ee3d08bd3348720bd4a7649bb630ea13a3d6740cdb3eb557b`.
+- **Build & CI Hardening:**
+  - Extended `--whitespace=error-all` globs in `.github/workflows/tests.yml` (Windows + Linux) and `scripts/build.sh` to cover `glimmer-w8a8-*` and `glimmer-sfx-*`.
+  - Switched `scripts/build.ps1` idempotency guards for patches #16 and #17 to `git apply --reverse --check --quiet`.
+  - Synced 7-way patch parity across disk, `results/MANIFEST.json`, `tests/_repo_common.py`, `scripts/build.ps1`, `scripts/build.sh`, `patches/CONTEXT.md`, and `README.md`, and credited `@lucasezer` in `README.md`.
+
+## Verification
+
+- `python -I scripts/check_hygiene.py`: `hygiene: OK` (all 8 gates pass, including `release-assets: OK`).
+- `python -I -m unittest discover -s tests -v`: all tests passed (`47/47`).
+- PR #16 (`a2f7b78`) and PR #15 (`79e33bb`) CI runs (`52407562765` and `52408397450`): green across Windows and Linux, all 17 patches applied cleanly with `--whitespace=error-all`.
+- GitHub Actions release run [`52408968149`](https://github.com/ApatheticMioz/glimmer-turbo-win/actions/runs/52408968149) (`ca6bce7`): published `v0.8.3` with build-provenance attestations.
+- Note: default runtime behavior is unchanged (both new flags are opt-in); no live RTX 3090 re-benchmark was run for this release.
+
+---
+
+# glimmer-turbo-win v0.8.2 Release Notes
+
+Maintenance release on pinned `llama.cpp` (`e922afc6`) fixing edge cases in patches #14 and #15, hardening release asset import verification, adding CI tarball caching and path filters, and documenting public environment variables and `-DLLAMA_OPENSSL=OFF` HTTPS behavior.
+
+**Release assets:** slim `glimmer-turbo-win-v0.8.2-cu131-sm86.zip` (`65,481,949 B`, SHA-256 `80b27f2844c84748d82328857b1cf5efbd9e1e5c6f4b373aacad63efeb614caa`), optional `cuda131-runtime-dlls-win-x64.zip` (`403,887,915 B`, SHA-256 `3dd338d8beca1ab87cbe659363442623f2e56b436f0cfdee7677a18478672d33`, byte-identical to `v0.8.1` and the Glimmer Forge CUDA 13.1 runtime pack), and `SHA256SUMS.txt` (`207 B`, SHA-256 `82def5e45eddcd4c76d60437c14d9d0adc1b8f7a853d0900f585bba44070ae07`), built from `3f0e1fd2b56925c9e812ef738834f81bda7a9ae5` by GitHub Actions release run [`52393775287`](https://github.com/ApatheticMioz/glimmer-turbo-win/actions/runs/52393775287) with `actions/attest-build-provenance@v4`.
+
+## Highlights
+
+- **Adaptive DFlash Controller Fix (`patches/glimmer-v080-spec-adapt.patch`, patch #15):**
+  - Resets `started = 0` when `observe()` returns early on `now <= started || n <= 0`, preventing stale timing windows.
+  - Bounds `baseline_us` and `pair_baseline` updates after cooldown with an asymmetric EMA (`0.75 * prev + 0.25 * sample`, taking lower samples directly) instead of overwriting the baseline with a single cooldown sample.
+  - Fixes `adaptive-dflash.h` hunk header (`@@ -0,0 +1,253 @@` → `@@ -0,0 +1,254 @@`) so `git apply` preserves the closing `};`.
+  - SHA-256: `44952365410023d62b983b0fea309816d41d19e3ef7129eca9a85438fe3847fa`.
+- **DFlash Device Guard Ordering (`patches/glimmer-v080-dflash-sched-fix.patch`, patch #14):**
+  - Moves the `src_dev == nullptr || ggml_backend_dev_type(src_dev) == GGML_BACKEND_DEVICE_TYPE_META` check ahead of device dereference / backend support checks.
+  - Synced SHA-256 pins for patches #14 and #15 across `tests/_repo_common.py`, `results/MANIFEST.json`, `scripts/build.ps1`, `scripts/build.sh`, `patches/CONTEXT.md`, and `README.md`.
+  - SHA-256: `d2ffc124f6836a97d019d0208b44c91e1e6223fad18f88ff5e6df999d5515b9c`.
+- **PE Delay-Load Import Verification (`scripts/verify_release_assets.py`):**
+  - Parses PE delay-load import directory (data directory index 13) alongside standard imports so missing delay-loaded DLLs cannot slip into release archives.
+- **Docs & Env Reference (`scripts/build.ps1`, `README.md`, `scripts/CONTEXT.md`):**
+  - Clarified `-DLLAMA_OPENSSL=OFF` notes: local serving and Python stdlib TLS download scripts are unaffected; built-in `llama.cpp` HTTPS/TLS features (`--hf-repo`, `--model-url`, HTTPS `image_url` fetching, and `--ssl-*` listener flags) are disabled.
+  - Documented public `GLIMMER_*` and `SPEC_TREE_*` environment variables and defaults in `scripts/CONTEXT.md`.
+- **CI Caching, Path Filters & Verification Ladder (`.github/workflows/tests.yml`, `AGENTS.md`):**
+  - Added `actions/cache@v4` caching for the pinned `llama.cpp` tarball on Windows and Linux runners and doc-only path filtering (`*.md`, `results/*`).
+  - Adopted the 4-tier verification ladder (Tier 0–3) in `AGENTS.md`.
+
+## Verification
+
+- `python -I scripts/check_hygiene.py`: `hygiene: OK` (`public-docs: OK`, `patch-count: OK`, `release-assets: OK`).
+- `python -I tests/test_repo_patches.py`: `8/8` passed.
+- `python -I -m unittest discover -s tests -v`: all tests passed (`45/45`).
+- GitHub Actions release run [`52393775287`](https://github.com/ApatheticMioz/glimmer-turbo-win/actions/runs/52393775287) (`3f0e1fd`): published `v0.8.2` with build-provenance attestations.
+
+---
+
 # glimmer-turbo-win v0.8.1 Release Notes
 
-Hotfix for [#14](https://github.com/ApatheticMioz/glimmer-turbo-win/issues/14): the `v0.8.0` prebuilt zip failed to start with `0xc0000135` on machines without OpenSSL 3.x because the GitHub Actions runner had OpenSSL dev files and `llama.cpp`'s default `LLAMA_OPENSSL=ON` linked `libssl-3-x64.dll` and `libcrypto-3-x64.dll`, which were not packaged.
+Hotfix for [#14](https://github.com/ApatheticMioz/glimmer-turbo-win/issues/14) (thanks `@lucasezer`): the `v0.8.0` prebuilt zip failed to start with `0xc0000135` on machines without OpenSSL 3.x because the GitHub Actions runner had OpenSSL dev files and `llama.cpp`'s default `LLAMA_OPENSSL=ON` linked `libssl-3-x64.dll` and `libcrypto-3-x64.dll`, which were not packaged.
 
 **Release assets:** slim `glimmer-turbo-win-v0.8.1-cu131-sm86.zip` (`65,488,767 B`, SHA-256 `8b08b1d81f23e692f59830eff21d3c540e6f224108086b2a86280b6d23371765`) and optional `cuda131-runtime-dlls-win-x64.zip` (`403,887,915 B`, SHA-256 `3dd338d8beca1ab87cbe659363442623f2e56b436f0cfdee7677a18478672d33`, byte-identical to the Glimmer Forge CUDA 13.1 runtime pack), with `SHA256SUMS.txt` and build-provenance attestations.
 

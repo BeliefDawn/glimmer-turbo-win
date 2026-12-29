@@ -27,12 +27,14 @@ tree. Files in this directory are locked: do not edit them in place.
 | 11 | `glimmer-cache-prefix.patch` | `250755280aec70b16ac79e429a9ae4e35bc6f56b9241b85e1b1008eaa34c98b8` |
 | 12 | `glimmer-v080-kv-rows-f16.patch` | `f660c28443f39f9e7a9f03990159b64fe6599e1f6d465ee802ae13fd7121306e` |
 | 13 | `glimmer-v080-mmq-requant-q8.patch` | `654c03ee51548fc397654e18229d50828dd17bb86e5a385a3086c773a53fabb1` |
-| 14 | `glimmer-v080-dflash-sched-fix.patch` | `5b3d9d3dba7ad10e2acf9d12f89462af13396f79c7e01be05851dcb68965b43a` |
-| 15 | `glimmer-v080-spec-adapt.patch` | `67894e00c833e4abe97bd338ac1d3833a63ab7f22c4cce661a17fe8240091821` |
+| 14 | `glimmer-v080-dflash-sched-fix.patch` | `d2ffc124f6836a97d019d0208b44c91e1e6223fad18f88ff5e6df999d5515b9c` |
+| 15 | `glimmer-v080-spec-adapt.patch` | `44952365410023d62b983b0fea309816d41d19e3ef7129eca9a85438fe3847fa` |
+| 16 | `glimmer-w8a8-direct-pack.patch` | `7b5ebf4006e649613041bd805d6edbd982071231a0aff796e8bf17a069d4da3b` |
+| 17 | `glimmer-sfx-long-prompt.patch` | `eeb5c75d78980d2ee3d08bd3348720bd4a7649bb630ea13a3d6740cdb3eb557b` |
 
 The same order, hashes, and commit are enforced in
 [../scripts/build.ps1](../scripts/build.ps1),
-[../scripts/build.sh](../scripts/build.sh), `tests/test_repo.py`, and
+[../scripts/build.sh](../scripts/build.sh), `tests/test_repo_patches.py` and `tests/_repo_common.py`, and
 [../results/MANIFEST.json](../results/MANIFEST.json). Patched CUDA sources
 are additionally hash-checked by the build scripts after application.
 

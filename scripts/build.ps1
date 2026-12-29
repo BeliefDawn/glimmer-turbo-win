@@ -42,9 +42,13 @@ $KvRowsF16PatchSha = 'f660c28443f39f9e7a9f03990159b64fe6599e1f6d465ee802ae13fd71
 $MmqRequantPatch = Join-Path $Root 'patches\glimmer-v080-mmq-requant-q8.patch'
 $MmqRequantPatchSha = '654c03ee51548fc397654e18229d50828dd17bb86e5a385a3086c773a53fabb1'
 $DflashSchedPatch = Join-Path $Root 'patches\glimmer-v080-dflash-sched-fix.patch'
-$DflashSchedPatchSha = '5b3d9d3dba7ad10e2acf9d12f89462af13396f79c7e01be05851dcb68965b43a'
+$DflashSchedPatchSha = 'd2ffc124f6836a97d019d0208b44c91e1e6223fad18f88ff5e6df999d5515b9c'
 $SpecAdaptPatch = Join-Path $Root 'patches\glimmer-v080-spec-adapt.patch'
-$SpecAdaptPatchSha = '67894e00c833e4abe97bd338ac1d3833a63ab7f22c4cce661a17fe8240091821'
+$SpecAdaptPatchSha = '44952365410023d62b983b0fea309816d41d19e3ef7129eca9a85438fe3847fa'
+$W8a8DirectPackPatch = Join-Path $Root 'patches\glimmer-w8a8-direct-pack.patch'
+$W8a8DirectPackPatchSha = '7b5ebf4006e649613041bd805d6edbd982071231a0aff796e8bf17a069d4da3b'
+$SfxLongPromptPatch = Join-Path $Root 'patches\glimmer-sfx-long-prompt.patch'
+$SfxLongPromptPatchSha = 'eeb5c75d78980d2ee3d08bd3348720bd4a7649bb630ea13a3d6740cdb3eb557b'
 $Downloads = Join-Path $Root 'downloads'
 $Source = Join-Path $Root 'llama.cpp'
 if (-not $BuildDir) { $BuildDir = Join-Path $Source 'build' }
@@ -150,6 +154,12 @@ if ($gotDflashSched -ne $DflashSchedPatchSha) { throw "glimmer-v080-dflash-sched
 if (-not (Test-Path -LiteralPath $SpecAdaptPatch)) { throw "missing v0.8.0 spec-adapt patch: $SpecAdaptPatch" }
 $gotSpecAdapt = Get-FileSha256 $SpecAdaptPatch
 if ($gotSpecAdapt -ne $SpecAdaptPatchSha) { throw "glimmer-v080-spec-adapt.patch SHA-256 mismatch: expected $SpecAdaptPatchSha got $gotSpecAdapt" }
+if (-not (Test-Path -LiteralPath $W8a8DirectPackPatch)) { throw "missing glimmer-w8a8-direct-pack.patch: $W8a8DirectPackPatch" }
+$gotW8a8DirectPack = Get-FileSha256 $W8a8DirectPackPatch
+if ($gotW8a8DirectPack -ne $W8a8DirectPackPatchSha) { throw "glimmer-w8a8-direct-pack.patch SHA-256 mismatch: expected $W8a8DirectPackPatchSha got $gotW8a8DirectPack" }
+if (-not (Test-Path -LiteralPath $SfxLongPromptPatch)) { throw "missing glimmer-sfx-long-prompt.patch: $SfxLongPromptPatch" }
+$gotSfxLongPrompt = Get-FileSha256 $SfxLongPromptPatch
+if ($gotSfxLongPrompt -ne $SfxLongPromptPatchSha) { throw "glimmer-sfx-long-prompt.patch SHA-256 mismatch: expected $SfxLongPromptPatchSha got $gotSfxLongPrompt" }
 
 $needExtract = $ForceReextract -or -not (Test-Path (Join-Path $Source 'src\llama-q4u.h'))
 if ($needExtract) {
@@ -281,6 +291,18 @@ if (-not $specAdaptMarker) {
     & git -C $Source apply --whitespace=error-all $SpecAdaptPatch
     if ($LASTEXITCODE -ne 0) { throw 'glimmer-v080-spec-adapt.patch failed to apply' }
 }
+& git -C $Source apply --reverse --check --quiet $W8a8DirectPackPatch 2>$null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host '[build] applying glimmer-w8a8-direct-pack.patch...'
+    & git -C $Source apply --whitespace=error-all $W8a8DirectPackPatch
+    if ($LASTEXITCODE -ne 0) { throw 'glimmer-w8a8-direct-pack.patch failed to apply' }
+}
+& git -C $Source apply --reverse --check --quiet $SfxLongPromptPatch 2>$null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host '[build] applying glimmer-sfx-long-prompt.patch...'
+    & git -C $Source apply --whitespace=error-all $SfxLongPromptPatch
+    if ($LASTEXITCODE -ne 0) { throw 'glimmer-sfx-long-prompt.patch failed to apply' }
+}
 if (-not (Select-String -LiteralPath (Join-Path $Source 'tools\server\server-context.cpp') -Pattern 'has_prefix_cells' -Quiet)) { throw 'v0.7.3 has_prefix_cells marker missing after patch: tools\server\server-context.cpp' }
 if (-not (Select-String -LiteralPath (Join-Path $Source 'tools\mtmd\mtmd.cpp') -Pattern 'zero-fallback' -Quiet)) { throw 'v0.7.0 zero-fallback marker missing after patch: tools\mtmd\mtmd.cpp' }
 if (Select-String -LiteralPath (Join-Path $Source 'tools\mtmd\mtmd.cpp') -Pattern 'enable_cpu_fallback' -Quiet) { throw 'v0.7.0 enable_cpu_fallback still present in tools\mtmd\mtmd.cpp' }
@@ -315,7 +337,7 @@ $expectedCuda = @{
     'bf16.cu'                 = '89b5d5b781cdbf6a5260b3e044139b8dd748143fa92700902490f1dcd8ee2b2f'
     'bf16.cuh'                = 'cf27ec022a2b46d4323c87ce1e4135e5716e77c59dea4cfa7eae8239d73a0136'
     'batch-copy.cu'           = 'fce09d1db18d57865eb08871c25f4c8727b4de9ca80859350d88861703df0743'
-    'glimmer-prefill-w8a8.cu' = 'ee67ce8c9d70077e0032a1839572b1dfb1578e68b24b07ce34b7e0a2a448e451'
+    'glimmer-prefill-w8a8.cu' = '2845cdbbd42b79de778bc783d8a5a6f9d29f79a1ee86586a1f8913afc6faab5e'
     'hidraft.cu'              = '22bef9623c7ea6ab7cf0846be0c652ae7dac67915776dbd7be8847964d0597a8'
     'hidraft.cuh'             = '7bc92a010a32858c372e96c9eea5083717be45456f4b38c2fa6bf8baee3f00cf'
 }
@@ -354,8 +376,10 @@ rem With the default (native) an AVX-512 build machine makes a ggml-cpu.dll that
 rem Explicit AVX-512/AVX-VNNI=OFF is defense-in-depth so a cached CMake tree or future default change cannot re-enable them.
 rem Explicit LLAMA_OPENSSL=OFF: GitHub runners have OpenSSL 3 dev files installed, so the default
 rem ON links libssl-3-x64.dll/libcrypto-3-x64.dll that are not part of a stock Windows install.
-rem The local server and model download scripts do not use HTTPS, and disabling it keeps the
-rem release self-contained (no undeclared OpenSSL runtime DLLs; issue #14).
+rem Disabling it keeps the release self-contained (no undeclared OpenSSL runtime DLLs; issue #14).
+rem Local serving and the Python HTTPS download scripts (stdlib TLS) are unaffected, but
+rem llama.cpp's built-in HTTPS/TLS features (--hf-repo, --model-url, HTTPS image_url fetching,
+rem and --ssl-* listener flags) are disabled.
 "$($vs.CMake)" -S "$Source" -B "$BuildDir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AVX_VNNI=OFF -DLLAMA_OPENSSL=OFF -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=$Arch -DCMAKE_CUDA_COMPILER="$CudaHome\bin\nvcc.exe"$ccacheArgs
 if errorlevel 1 exit /b 1
 "$($vs.CMake)" --build "$BuildDir" --target llama-server ggml-cuda llama-perplexity -j $Jobs

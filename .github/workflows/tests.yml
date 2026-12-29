@@ -5,7 +5,43 @@ on:
   pull_request:
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+            HEAD="${{ github.sha }}"
+          fi
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$BASE" "$HEAD")
+          echo "Changed files:"
+          echo "$CHANGED"
+          CODE=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              *.md|results/*) ;;
+              *) CODE=true; break ;;
+            esac
+          done <<< "$CHANGED"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -18,9 +54,19 @@ jobs:
         run: python -m py_compile bench/fast_roi_bench.py scripts/verify_release_assets.py proofs/verify_kernel_proofs.py proofs/verify_cascade_lse.py proofs/verify_q4u_wht256.py proofs/verify_u4_p2_p1.py proofs/verify_ze_suffix.py scripts/build_glimmer_pmi.py tests/test_fast_roi_bench.py tests/test_repo.py tests/test_compat.py proxy/anthropic_compat_proxy.py
       - name: Hygiene gate
         run: python scripts/check_hygiene.py
-      - name: Run unit tests
+      - name: Run fast repo tests
+        run: python -m unittest discover -s tests -p "test_repo_*.py" -v
+      - name: Run full unit tests
+        if: needs.changes.outputs.code == 'true'
         run: python -m unittest discover -s tests -v
+      - name: Cache pinned llama.cpp tarball
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama-e922afc6.tar.gz
+          key: llama-cpp-e922afc6eaafefa3aafe1ef5a806643171b46841
       - name: Verify patch chain on pinned llama.cpp
+        if: needs.changes.outputs.code == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -48,11 +94,13 @@ jobs:
             'glimmer-v080-kv-rows-f16.patch',
             'glimmer-v080-mmq-requant-q8.patch',
             'glimmer-v080-dflash-sched-fix.patch',
-            'glimmer-v080-spec-adapt.patch'
+            'glimmer-v080-spec-adapt.patch',
+            'glimmer-w8a8-direct-pack.patch',
+            'glimmer-sfx-long-prompt.patch'
           )
           foreach ($p in $patches) {
             $pp = Join-Path $env:GITHUB_WORKSPACE "patches/$p"
-            $ws = if ($p -like 'glimmer-v06*' -or $p -like 'glimmer-v07*' -or $p -like 'glimmer-cache*' -or $p -like 'glimmer-v080*') { '--whitespace=error-all' } else { '--whitespace=nowarn' }
+            $ws = if ($p -like 'glimmer-v06*' -or $p -like 'glimmer-v07*' -or $p -like 'glimmer-cache*' -or $p -like 'glimmer-v080*' -or $p -like 'glimmer-w8a8-*' -or $p -like 'glimmer-sfx-*') { '--whitespace=error-all' } else { '--whitespace=nowarn' }
             & git -C $stage apply --check $ws $pp
             if ($LASTEXITCODE -ne 0) { throw "git apply --check failed: $p" }
             & git -C $stage apply $ws $pp
@@ -78,16 +126,20 @@ jobs:
             @('tools/server/server-context.cpp','GLIMMER_SPEC_ADAPT_K'),
             @('tools/server/adaptive-dflash.h','GLIMMER_SPEC_ADAPT_DFLASH'),
             @('src/llama-context.h','sched_last_used'),
-            @('ggml/src/ggml-cuda/convert.cu','dequantize_block_f16_rows_cuda')
+            @('ggml/src/ggml-cuda/convert.cu','dequantize_block_f16_rows_cuda'),
+            @('ggml/src/ggml-cuda/glimmer-prefill-w8a8.cu','GLIMMER_W8A8_DIRECT_PACK'),
+            @('common/spec-suffix-v5.h','GLIMMER_SPEC_SFX_MAX'),
+            @('common/spec-suffix-v5.h','GLIMMER_SPEC_SFX_WIDE_MAX')
           )
           foreach ($c in $checks) {
             if (-not (Select-String -LiteralPath (Join-Path $stage $c[0]) -SimpleMatch $c[1] -Quiet)) {
               throw "missing marker $($c[1]) in $($c[0])"
             }
           }
-          Write-Host 'PATCH_CHAIN_OK: 15 patches applied; v0.6.0, v0.7.x, and v0.8.0 markers verified'
+          Write-Host 'PATCH_CHAIN_OK: 17 patches applied; v0.6.0, v0.7.x, and v0.8.x markers verified'
 
   linux-scripts:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -95,14 +147,24 @@ jobs:
         run: |
           bash -n scripts/build.sh scripts/download_models.sh scripts/start.sh
           python3 -m unittest discover -s tests -p "test_repo*.py" -k linux_scripts -v
+      - name: Cache pinned llama.cpp tarball
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/llama-e922afc6.tar.gz
+          key: llama-cpp-e922afc6eaafefa3aafe1ef5a806643171b46841
       - name: Verify Linux patch application and hashes
+        if: needs.changes.outputs.code == 'true'
         run: |
           set -euo pipefail
           commit=e922afc6eaafefa3aafe1ef5a806643171b46841
+          expected=f49fc1fd6fb450aa0e2bb1cfdf26530606913c2cd7f6228a3816d499f228ea89
           tb=/tmp/llama-e922afc6.tar.gz
           stage=/tmp/llama-patch-check
-          curl -fL --retry 5 --retry-delay 2 -o "$tb" "https://github.com/ggml-org/llama.cpp/archive/$commit.tar.gz"
-          echo "f49fc1fd6fb450aa0e2bb1cfdf26530606913c2cd7f6228a3816d499f228ea89  $tb" | sha256sum -c -
+          if [ ! -f "$tb" ] || ! echo "$expected  $tb" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fL --retry 5 --retry-delay 2 -o "$tb" "https://github.com/ggml-org/llama.cpp/archive/$commit.tar.gz"
+          fi
+          echo "$expected  $tb" | sha256sum -c -
           rm -rf "$stage" && mkdir -p "$stage"
           tar -xzf "$tb" -C "$stage" --strip-components=1
           git -C "$stage" init -q
@@ -113,9 +175,10 @@ jobs:
                    glimmer-v070-zero-fallback.patch glimmer-v070-srpf-sched.patch \
                    glimmer-v073-swa-donor-guard.patch glimmer-cache-prefix.patch \
                    glimmer-v080-kv-rows-f16.patch glimmer-v080-mmq-requant-q8.patch \
-                   glimmer-v080-dflash-sched-fix.patch glimmer-v080-spec-adapt.patch; do
+                   glimmer-v080-dflash-sched-fix.patch glimmer-v080-spec-adapt.patch \
+                   glimmer-w8a8-direct-pack.patch glimmer-sfx-long-prompt.patch; do
             case "$p" in
-              glimmer-v06*|glimmer-v07*|glimmer-cache-*|glimmer-v080-*) ws=--whitespace=error-all ;;
+              glimmer-v06*|glimmer-v07*|glimmer-cache-*|glimmer-v080-*|glimmer-w8a8-*|glimmer-sfx-*) ws=--whitespace=error-all ;;
               *) ws=--whitespace=nowarn ;;
             esac
             pp="$GITHUB_WORKSPACE/patches/$p"
@@ -124,7 +187,7 @@ jobs:
           done
           cd "$stage"
           sha256sum -c <<'EOF'
-          ee67ce8c9d70077e0032a1839572b1dfb1578e68b24b07ce34b7e0a2a448e451  ggml/src/ggml-cuda/glimmer-prefill-w8a8.cu
+          2845cdbbd42b79de778bc783d8a5a6f9d29f79a1ee86586a1f8913afc6faab5e  ggml/src/ggml-cuda/glimmer-prefill-w8a8.cu
           22bef9623c7ea6ab7cf0846be0c652ae7dac67915776dbd7be8847964d0597a8  ggml/src/ggml-cuda/hidraft.cu
           8ec42e881b937634655bb0a3d425fdf96b037a112ab052f718efc85d8681b1ae  ggml/src/ggml-cuda/smallops.cu
           bf5901ea81f9b63ad5b630e6b4235795afd465a7d7ae5cac5ba7df04430b5a1f  ggml/src/ggml-cuda/u4.cu

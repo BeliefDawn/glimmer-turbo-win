@@ -1,10 +1,12 @@
 {
   "repo": "ApatheticMioz/glimmer-turbo-win",
-  "release": "v0.8.1",
-  "binaries_release_asset": "glimmer-turbo-win-v0.8.1-cu131-sm86.zip",
-  "binary_asset_file": "glimmer-turbo-win-v0.8.1-cu131-sm86.zip",
-  "binary_asset_bytes": 65488767,
-  "binary_asset_sha256": "8b08b1d81f23e692f59830eff21d3c540e6f224108086b2a86280b6d23371765",
+  "release": "v0.8.3",
+  "release_run": "52408968149",
+  "release_source_commit": "ca6bce712dad37489e54b6c21695b72fe065d692",
+  "binaries_release_asset": "glimmer-turbo-win-v0.8.3-cu131-sm86.zip",
+  "binary_asset_file": "glimmer-turbo-win-v0.8.3-cu131-sm86.zip",
+  "binary_asset_bytes": 65494745,
+  "binary_asset_sha256": "ca37a412dd337d2f89ce5bd48168e40a50212f90f2cc42e328647978d9b18460",
   "runtime_asset_file": "cuda131-runtime-dlls-win-x64.zip",
   "runtime_asset_bytes": 403887915,
   "runtime_asset_sha256": "3dd338d8beca1ab87cbe659363442623f2e56b436f0cfdee7677a18478672d33",
@@ -68,9 +70,11 @@
     "glimmer-cache-prefix.patch": "250755280aec70b16ac79e429a9ae4e35bc6f56b9241b85e1b1008eaa34c98b8",
     "glimmer-v080-kv-rows-f16.patch": "f660c28443f39f9e7a9f03990159b64fe6599e1f6d465ee802ae13fd7121306e",
     "glimmer-v080-mmq-requant-q8.patch": "654c03ee51548fc397654e18229d50828dd17bb86e5a385a3086c773a53fabb1",
-    "glimmer-v080-dflash-sched-fix.patch": "5b3d9d3dba7ad10e2acf9d12f89462af13396f79c7e01be05851dcb68965b43a",
-    "glimmer-v080-spec-adapt.patch": "67894e00c833e4abe97bd338ac1d3833a63ab7f22c4cce661a17fe8240091821",
-    "CONTEXT.md": "1b32b618fc25c98a0f89322eeec6afd5a090d20f033b7a6b1d1dd778f64e3c66"
+    "glimmer-v080-dflash-sched-fix.patch": "d2ffc124f6836a97d019d0208b44c91e1e6223fad18f88ff5e6df999d5515b9c",
+    "glimmer-v080-spec-adapt.patch": "44952365410023d62b983b0fea309816d41d19e3ef7129eca9a85438fe3847fa",
+    "glimmer-w8a8-direct-pack.patch": "7b5ebf4006e649613041bd805d6edbd982071231a0aff796e8bf17a069d4da3b",
+    "glimmer-sfx-long-prompt.patch": "eeb5c75d78980d2ee3d08bd3348720bd4a7649bb630ea13a3d6740cdb3eb557b",
+    "CONTEXT.md": "8bffaa5942fdd2dab556b9f49c74caa6b0935e41e7d85fcdcb20fa268853d5d3"
   },
   "patch_details": [
     {
@@ -141,17 +145,27 @@
     {
       "file": "glimmer-v080-dflash-sched-fix.patch",
       "bytes": 6706,
-      "sha256": "5b3d9d3dba7ad10e2acf9d12f89462af13396f79c7e01be05851dcb68965b43a"
+      "sha256": "d2ffc124f6836a97d019d0208b44c91e1e6223fad18f88ff5e6df999d5515b9c"
     },
     {
       "file": "glimmer-v080-spec-adapt.patch",
-      "bytes": 34301,
-      "sha256": "67894e00c833e4abe97bd338ac1d3833a63ab7f22c4cce661a17fe8240091821"
+      "bytes": 34851,
+      "sha256": "44952365410023d62b983b0fea309816d41d19e3ef7129eca9a85438fe3847fa"
+    },
+    {
+      "file": "glimmer-w8a8-direct-pack.patch",
+      "bytes": 8764,
+      "sha256": "7b5ebf4006e649613041bd805d6edbd982071231a0aff796e8bf17a069d4da3b"
+    },
+    {
+      "file": "glimmer-sfx-long-prompt.patch",
+      "bytes": 4447,
+      "sha256": "eeb5c75d78980d2ee3d08bd3348720bd4a7649bb630ea13a3d6740cdb3eb557b"
     },
     {
       "file": "CONTEXT.md",
-      "bytes": 2750,
-      "sha256": "1b32b618fc25c98a0f89322eeec6afd5a090d20f033b7a6b1d1dd778f64e3c66"
+      "bytes": 3007,
+      "sha256": "8bffaa5942fdd2dab556b9f49c74caa6b0935e41e7d85fcdcb20fa268853d5d3"
     }
   ],
   "results": [

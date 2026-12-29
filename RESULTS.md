@@ -1,4 +1,4 @@
-# Measured Results - RTX 3090 24 GB, Windows 11 Native (v0.8.1 + Historical Archive)
+# Measured Results - RTX 3090 24 GB, Windows 11 Native (v0.8.3 + Historical Archive)
 
 **Test box:** NVIDIA RTX 3090 24 GB (`sm_86`, driver 616.92 / CUDA UMD 13.4, CUDA Toolkit 13.1,
 MSVC 19.44), AMD Ryzen 7 7700 (8C/16T), 31.1 GiB usable RAM, Windows 11. All native Windows speed
@@ -6,6 +6,16 @@ and VRAM runs used a custom MSI Afterburner profile capped at **262.50 W** (`75%
 undervolt curve, `+250 MHz` memory, fan curve), unless explicitly marked stock 350 W. Exact
 unquantized `f16/f16` KV KLD and paired single-binary GPQA-100 runs executed on a **Colab A100 40 GB
 Linux VM** and are strictly separated below.
+
+## v0.8.3 (Windows 11 RTX 3090, `262.50 W`, CI-attested 17-patch opt-in feature release)
+
+**Release assets:** slim `glimmer-turbo-win-v0.8.3-cu131-sm86.zip` (`65,494,745 B`, SHA-256 `ca37a412dd337d2f89ce5bd48168e40a50212f90f2cc42e328647978d9b18460`), optional `cuda131-runtime-dlls-win-x64.zip` (`403,887,915 B`, SHA-256 `3dd338d8beca1ab87cbe659363442623f2e56b436f0cfdee7677a18478672d33`, shared Glimmer Forge runtime pack), and `SHA256SUMS.txt` (`207 B`, SHA-256 `5d1aca39682d98a50199e524d6cb523443b97cfc6ec562b31f2c14ec0e1a0e15`), built from `ca6bce7` by GitHub Actions `windows-2022` release run `52408968149` with `actions/attest-build-provenance@v4`.
+**Key changes:** Expands the audited patch chain on pinned `llama.cpp@e922afc6` to 17 patches via two opt-in PRs from `@lucasezer` (default behavior unchanged): `patches/glimmer-w8a8-direct-pack.patch` (PR #16, `GLIMMER_W8A8_DIRECT_PACK=1`, default `0`, byte-identical 256/256 CPU proof; contributor benchmarked on CUDA 12.8, CI builds CUDA 13.1) and `patches/glimmer-sfx-long-prompt.patch` (PR #15, `GLIMMER_SPEC_SFX_MAX` / `GLIMMER_SPEC_SFX_WIDE_MAX`, default `32768`, hardened with strict `std::strtoll` and `WIDE_MAX <= SFX_MAX` clamp). Enforces `--whitespace=error-all` for both new patches in CI and `scripts/build.sh`; `47/47` unit tests pass.
+
+## v0.8.2 (Windows 11 RTX 3090, `262.50 W`, CI-attested 15-patch maintenance release)
+
+**Release assets:** slim `glimmer-turbo-win-v0.8.2-cu131-sm86.zip` (`65,481,949 B`, SHA-256 `80b27f2844c84748d82328857b1cf5efbd9e1e5c6f4b373aacad63efeb614caa`), optional `cuda131-runtime-dlls-win-x64.zip` (`403,887,915 B`, SHA-256 `3dd338d8beca1ab87cbe659363442623f2e56b436f0cfdee7677a18478672d33`, shared Glimmer Forge runtime pack), and `SHA256SUMS.txt` (`207 B`, SHA-256 `82def5e45eddcd4c76d60437c14d9d0adc1b8f7a853d0900f585bba44070ae07`), built from `3f0e1fd` by GitHub Actions `windows-2022` release run `52393775287` with `actions/attest-build-provenance@v4`.
+**Key changes:** Fixes `started=0` reset, bounded EMA baseline, and hunk line count in `patches/glimmer-v080-spec-adapt.patch` (`44952365...`); checks `src_dev == nullptr || META` before device dereference in `patches/glimmer-v080-dflash-sched-fix.patch` (`d2ffc124...`); syncs patch SHA-256 pins across build scripts, docs, manifest, and tests; adds PE delay-load import directory (index 13) verification to `scripts/verify_release_assets.py`; adds `llama.cpp` tarball caching and doc path filters in `.github/workflows/tests.yml`; clarifies `-DLLAMA_OPENSSL=OFF` HTTPS notes and documents public `GLIMMER_*` / `SPEC_TREE_*` env vars in `scripts/CONTEXT.md`.
 
 ## v0.8.1 (Windows 11 RTX 3090, `262.50 W`, CI-attested 15-patch hotfix)
 
@@ -767,7 +777,7 @@ Stock = reset default (350 W, zero offsets).
 | Cold decode (tok/s; 4.523 tok/step) | **148.6** (30.37 ms/step) | 143.5 (31.44 ms/step) | -3.4% (+3.5% ms) |
 | Cached follow-up prefill (tok/s) | **807.0** | 794.2 | -1.6% |
 | Cached follow-up decode (tok/s; 6.615 tok/step) | **233.6** (27.99 ms/step) | 224.7 (29.10 ms/step) | -3.8% (+4.0% ms) |
-| GPU under load (power, SM, mem, temp, fan) | 247 W, 1575 MHz, **9751 MHz**, 55 C, 62% | 326 W, **1800 MHz**, 9501 MHz, 62 C, 88% |
+| GPU under load (power, SM, mem, temp, fan) | 247 W, 1575 MHz, **9751 MHz**, 55 C, 62% | 326 W, **1800 MHz**, 9501 MHz, 62 C, 88% | +79 W, +225 MHz SM, -250 MHz mem |
 
 The observed pattern is consistent with the stock bundle's higher SM clock (1800 vs 1575 MHz)
 helping compute-bound cold prefill and the custom bundle's higher memory clock (9751 vs 9501 MHz,

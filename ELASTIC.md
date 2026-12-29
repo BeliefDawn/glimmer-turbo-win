@@ -58,7 +58,7 @@ Auto keeps the draft only above or at both thresholds. `on` bypasses the media f
 
 ## Memory and safety
 
-The Windows build applies fifteen upstream v0.8.1 patches first, then six files in `patches/elastic/` in order. Elastic 08 provides fixed-address CUDA VMM buffers. Elastic 09 connects the model and KV lifecycle. Elastic 10 adds server controls while preserving the upstream GPU-only projector guard. Elastic 11 splits admission thresholds and adds diagnostics. The Linux build skips these patches.
+The Windows build applies seventeen upstream v0.8.3 patches first, then six files in `patches/elastic/` in order. Elastic 08 provides fixed-address CUDA VMM buffers. Elastic 09 connects the model and KV lifecycle. Elastic 10 adds server controls while preserving the upstream GPU-only projector guard. Elastic 11 splits admission thresholds and adds diagnostics. The Linux build skips these patches.
 
 Elastic 12: `GLIMMER_SPEC_SOLO_ADAPT=1` opts into single-slot DFlash tree adaptation with `SPEC_TREE_N=32` and suffix V5. Over 16 eligible verification rounds, at most 20 accepted draft tokens selects 16 nodes and a suffix cap of 15. At least 26 restores the original budget. Replay rounds are excluded. The upstream multi-slot control is independent. Compare performance on your workload before enabling.
 
